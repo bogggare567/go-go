@@ -5,63 +5,83 @@
 const char WEB_PAGE[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b0e12">
 <title>GO-GO</title>
 <link rel="stylesheet" href="/font.css">
 <style>
-:root{--bg:#0b0e12;--card:#12161c;--line:rgba(255,255,255,.09);--tx:#f4f2ef;--mut:#88929c;--acc:#5cb2a2;--ok:#8ec9a8;--red:#e0564f;--sel:#d4b896}
+:root{color-scheme:dark;--bg:#0b0e12;--card:#161c24;--card2:#10151c;--line:rgba(255,255,255,.12);--tx:#f4f2ef;--mut:#bcc4cc;--acc:#5cb2a2;--ok:#8ec9a8;--sel:#d4b896;--red:#a52d26;--err:#ff8a80}
 *{box-sizing:border-box;margin:0;padding:0}
-body{background:var(--bg);color:var(--tx);font:15px/1.5 -apple-system,'Segoe UI',Roboto,sans-serif;padding:16px;max-width:760px;margin:0 auto}
-h1{font-family:'Unbounded',system-ui,sans-serif;font-weight:600;font-size:20px;letter-spacing:1px;margin:4px 0 2px;display:inline-block}
-h1 b{color:var(--acc)}
-.topline{display:flex;align-items:center;justify-content:space-between}
-#langBtn{font-family:'Unbounded',system-ui,sans-serif;background:var(--card);border:1px solid var(--line);color:var(--tx);padding:6px 10px;border-radius:8px;cursor:pointer;font-size:11px;letter-spacing:.5px}
-.sub{color:var(--mut);font-size:12px;margin-bottom:14px}
-.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:16px 8px;margin-bottom:18px;max-width:320px}
-.tabs button{display:flex;flex-direction:column;align-items:center;gap:6px;background:transparent;border:0;color:var(--mut);cursor:pointer;padding:0;font-family:inherit}
-.tabs .ic{width:52px;height:52px;border-radius:13px;background:var(--card);border:1px solid var(--line);display:flex;align-items:center;justify-content:center}
-.tabs .ic svg{width:24px;height:24px;stroke:var(--mut);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.tabs .ic b{font-family:'Unbounded',sans-serif;font-size:20px;font-weight:600;color:var(--mut)}
-.tabs .lbl{font-size:11px;letter-spacing:.2px}
-.tabs button.on{color:var(--tx)}
-.tabs button.on .ic{border-color:var(--acc)}
-.tabs button.on .ic svg{stroke:var(--acc)}
-.tabs button.on .ic b{color:var(--acc)}
+html{background:var(--bg)}
+body{background:var(--bg);color:var(--tx);font:15px/1.5 -apple-system,'Segoe UI',Roboto,sans-serif;padding:12px 12px calc(20px + env(safe-area-inset-bottom));max-width:760px;margin:0 auto;-webkit-tap-highlight-color:rgba(92,178,162,.16)}
+button,input,select{touch-action:manipulation;font-family:inherit}
+button,input,select,a{outline:none}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+h1{font-family:'Unbounded',system-ui,sans-serif;font-weight:500;font-size:21px;letter-spacing:.04em;line-height:1.2}
+h1 b{color:var(--acc);font-weight:500}
+.topline{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#langBtn{font-weight:500;background:var(--card);border:1px solid var(--line);color:var(--tx);min-width:48px;min-height:44px;padding:8px 12px;border-radius:8px;cursor:pointer;font-size:13px;transition:background-color .15s}
+#langBtn:hover{border-color:var(--acc)}
+.sub{color:var(--mut);font-size:13px;margin:3px 0 12px;font-variant-numeric:tabular-nums}
+.tabs{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;margin:0 0 14px}
+.tabs button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;background:var(--card);border:1px solid var(--line);border-radius:10px;color:var(--mut);cursor:pointer;padding:8px 1px 7px;min-height:64px;transition:background-color .15s}
+.tabs button:hover{border-color:rgba(92,178,162,.5);color:var(--tx)}
+.tabs .ic{height:24px;width:24px;display:flex;align-items:center;justify-content:center}
+.tabs .ic svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.tabs .ic b{font-size:17px;font-weight:600;color:inherit;line-height:1}
+.tabs .lbl{font-size:12px;font-weight:500;line-height:1.2;letter-spacing:0;max-width:100%;white-space:nowrap}
+.tabs button.on{color:var(--acc);border-color:var(--acc);background:rgba(92,178,162,.10)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
-.kv{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px}
-.kv div{padding:4px 0;border-bottom:1px solid rgba(255,255,255,.06);font-size:14px}
-.kv span{color:var(--mut);display:block;font-size:11px;text-transform:uppercase;letter-spacing:1px}
-label{display:block;color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:1px;margin:10px 0 4px}
-input,select{width:100%;background:#0c1320;border:1px solid var(--line);color:var(--tx);padding:8px 10px;border-radius:8px;font-size:15px}
-.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.btn{font-family:'Unbounded',system-ui,sans-serif;background:var(--acc);color:#0b0e12;border:0;padding:11px 18px;border-radius:10px;font-weight:500;font-size:13px;letter-spacing:.5px;cursor:pointer;margin-top:14px}
+.kv{display:grid;grid-template-columns:1fr 1fr;gap:8px 14px;font-variant-numeric:tabular-nums}
+.kv div{padding:5px 0;border-bottom:1px solid rgba(255,255,255,.07);font-size:14px;overflow-wrap:anywhere}
+.kv span{color:var(--mut);display:block;font-size:12px;letter-spacing:0;text-transform:none;margin-bottom:1px}
+label{display:block;color:var(--mut);font-size:13px;font-weight:500;letter-spacing:0;text-transform:none;margin:10px 0 5px}
+h3+label,.row>div>label{margin-top:2px}
+input,select{width:100%;min-height:44px;background:var(--card2);border:1px solid var(--line);color:var(--tx);padding:9px 11px;border-radius:8px;font-size:16px}
+input:focus,select:focus{border-color:var(--acc)}
+input[type="file"]{padding:9px;font-size:13px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px;min-width:0}
+.row>div{min-width:0}
+.align-end{align-items:end}
+.btn{display:inline-flex;align-items:center;justify-content:center;background:var(--acc);color:#0b0e12;border:1px solid transparent;padding:11px 16px;min-height:44px;border-radius:8px;font-weight:500;font-size:14px;letter-spacing:0;cursor:pointer;margin-top:12px;transition:background-color .15s;max-width:100%}
+.btn:hover{background-color:#6ac0af}
+.btn:disabled{opacity:.6;cursor:default}
 .btn.red{background:var(--red);color:#fff}
-.btn.ghost{background:transparent;border:1px solid var(--line);color:var(--tx)}
-.bigbtns{display:flex;gap:12px}
-.bigbtns .btn{flex:1;padding:16px;font-size:20px;margin-top:0}
-canvas{width:100%;background:#05080e;border-radius:8px;border:1px solid var(--line)}
-.warn{color:var(--sel);font-size:13px;margin:8px 0}
-h3{font-family:'Unbounded',system-ui,sans-serif;font-weight:400;font-size:11px;letter-spacing:2px;text-transform:uppercase;color:var(--acc);margin:0 0 4px}
-.tgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px}
-.tgrid .btn{margin:0;padding:12px 4px;font-size:14px}
-.cue{display:flex;align-items:center;gap:8px;padding:7px 6px;border-bottom:1px solid rgba(255,255,255,.06);font-size:14px}
-.cue .num{color:var(--sel);min-width:34px;font-family:monospace}
-.cue .nm{flex:1}
-.cue button{background:#0c1320;border:1px solid var(--line);color:var(--tx);border-radius:6px;padding:4px 10px;cursor:pointer}
-.gobig{width:100%;padding:26px;font-size:34px;letter-spacing:4px}
-.ok{color:var(--ok)} .bad{color:var(--red)}
-#msg{position:fixed;top:10px;right:10px;background:var(--acc);color:#0b0e12;padding:8px 14px;border-radius:10px;display:none;font-weight:600}
+.btn.red:hover{background-color:#bb352d}
+.btn.ghost{background:var(--card2);border:1px solid var(--line);color:var(--tx)}
+.btn.ghost:hover{background-color:#1c2531;border-color:rgba(255,255,255,.24)}
+.wide{width:100%}
+.bigbtns{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.bigbtns .btn{flex:1;min-height:64px;padding:14px;font-size:24px;font-weight:600;margin-top:0}
+canvas{width:100%;height:auto;background:#0a0f17;border-radius:8px;border:1px solid var(--line)}
+.warn{color:var(--mut);font-size:14px;margin:8px 0;line-height:1.45;overflow-wrap:anywhere}
+.note{background:rgba(92,178,162,.08);border:1px solid rgba(92,178,162,.24);color:var(--tx);border-radius:8px;padding:10px 12px;font-size:13px;line-height:1.45;margin:10px 0 4px}
+h3{font-weight:600;font-size:15px;letter-spacing:0;text-transform:none;color:var(--tx);margin:0 0 6px}
+.tgrid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:12px}
+.tgrid .btn{margin:0;padding:11px 6px;font-size:14px;min-height:48px;width:100%}
+@media(min-width:600px){.tgrid{grid-template-columns:repeat(4,1fr)}body{padding:18px 20px}}
+.cue{display:flex;align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid rgba(255,255,255,.07);font-size:14px}
+.cue .num{color:var(--sel);min-width:30px;font-family:monospace;font-variant-numeric:tabular-nums}
+.cue .nm{flex:1;min-width:0;overflow-wrap:anywhere}
+.cue-btn{background:var(--card2);border:1px solid var(--line);color:var(--tx);border-radius:8px;min-width:44px;min-height:44px;padding:8px 10px;font-size:15px;cursor:pointer}
+.gobig{width:100%;min-height:64px;padding:16px;font-size:28px;font-weight:600;letter-spacing:2px;margin-top:0}
+.ok{color:var(--ok)} .bad{color:var(--err)}
+#msg{position:fixed;top:10px;right:10px;z-index:10;max-width:calc(100vw - 20px);background:var(--acc);color:#0b0e12;padding:10px 14px;border-radius:10px;display:none;font-weight:500;font-size:14px;box-shadow:0 6px 24px rgba(0,0,0,.35)}
+#cfgerr{color:var(--err);font-weight:500}
+#otamsg,#upline,#qtestout{font-variant-numeric:tabular-nums}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style></head><body>
-<div class="topline"><h1>GO<b>-</b>GO</h1><button id="langBtn" onclick="toggleLang()">EN</button></div>
+<div class="topline"><h1 translate="no">GO<b>-</b>GO</h1><button id="langBtn" aria-label="Язык / Language" onclick="toggleLang()">EN</button></div>
 <div class="sub" id="devline">&nbsp;</div>
-<div id="msg"></div>
+<div id="msg" role="status" aria-live="polite"></div>
 <div class="tabs">
-<button class="on" onclick="tab(0,this)"><span class="ic"><svg viewBox="0 0 24 24"><path d="M2 13h4l2-7 4 15 3-11 2 3h5"/></svg></span><span class="lbl" data-t="tabStatus">Статус</span></button>
-<button onclick="tab(1,this)"><span class="ic"><svg viewBox="0 0 24 24"><line x1="4" y1="7" x2="20" y2="7"/><circle cx="14" cy="7" r="2.2" fill="var(--bg)"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="9" cy="12" r="2.2" fill="var(--bg)"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="16" cy="17" r="2.2" fill="var(--bg)"/></svg></span><span class="lbl" data-t="tabSettings">Настройки</span></button>
-<button onclick="tab(2,this)"><span class="ic"><svg viewBox="0 0 24 24"><line x1="5" y1="19" x2="5" y2="11"/><line x1="10.3" y1="19" x2="10.3" y2="5"/><line x1="15.6" y1="19" x2="15.6" y2="13"/><line x1="20" y1="19" x2="20" y2="8"/></svg></span><span class="lbl" data-t="tabSpectrum">Спектр</span></button>
-<button onclick="tab(4,this)"><span class="ic"><b>Q</b></span><span class="lbl">QLab</span></button>
-<button onclick="tab(3,this)"><span class="ic"><svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5"/><line x1="9" y1="2" x2="9" y2="7"/><line x1="15" y1="2" x2="15" y2="7"/><line x1="9" y1="17" x2="9" y2="22"/><line x1="15" y1="17" x2="15" y2="22"/><line x1="2" y1="9" x2="7" y2="9"/><line x1="2" y1="15" x2="7" y2="15"/><line x1="17" y1="9" x2="22" y2="9"/><line x1="17" y1="15" x2="22" y2="15"/></svg></span><span class="lbl" data-t="tabFirmware">Прошивка</span></button>
+<button class="on" onclick="tab(0,this)"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 13h4l2-7 4 15 3-11 2 3h5"/></svg></span><span class="lbl" data-t="tabStatus">Статус</span></button>
+<button onclick="tab(1,this)"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24"><line x1="4" y1="7" x2="20" y2="7"/><circle cx="14" cy="7" r="2.2" fill="var(--bg)"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="9" cy="12" r="2.2" fill="var(--bg)"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="16" cy="17" r="2.2" fill="var(--bg)"/></svg></span><span class="lbl" data-t="tabSettings">Настройки</span></button>
+<button onclick="tab(2,this)"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24"><line x1="5" y1="19" x2="5" y2="11"/><line x1="10.3" y1="19" x2="10.3" y2="5"/><line x1="15.6" y1="19" x2="15.6" y2="13"/><line x1="20" y1="19" x2="20" y2="8"/></svg></span><span class="lbl" data-t="tabSpectrum">Спектр</span></button>
+<button onclick="tab(4,this)"><span class="ic" aria-hidden="true"><b>Q</b></span><span class="lbl">QLab</span></button>
+<button onclick="tab(3,this)"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5"/><line x1="9" y1="2" x2="9" y2="7"/><line x1="15" y1="2" x2="15" y2="7"/><line x1="9" y1="17" x2="9" y2="22"/><line x1="15" y1="17" x2="15" y2="22"/><line x1="2" y1="9" x2="7" y2="9"/><line x1="2" y1="15" x2="7" y2="15"/><line x1="17" y1="9" x2="22" y2="9"/><line x1="17" y1="15" x2="22" y2="15"/></svg></span><span class="lbl" data-t="tabFirmware">Прошивка</span></button>
 </div>
 
+<main id="main">
 <div class="page" id="p0">
 <div class="card bigbtns">
 <button class="btn" onclick="act('go')">GO</button>
@@ -73,58 +93,59 @@ h3{font-family:'Unbounded',system-ui,sans-serif;font-weight:400;font-size:11px;l
 <div class="page" id="p1" style="display:none">
 <div class="card">
 <h3 data-t="hMode">Режим</h3>
-<label data-t="lOpMode">Режим работы</label><select id="mode" onchange="vis()">
+<label for="mode" data-t="lOpMode">Режим работы</label><select id="mode" name="mode" onchange="vis()">
 <option value="0">OSC / WiFi</option><option value="1" data-t="oBle">BLE-клавиатура</option>
 <option value="2" data-t="oLoraTx">LoRa TX (пульт)</option><option value="3" data-t="oLoraRx">LoRa RX (гейтвей)</option></select>
-<div id="b_out"><label data-t="lGwOut">Выход гейтвея</label><select id="out" onchange="vis()">
+<div id="b_out"><label for="out" data-t="lGwOut">Выход гейтвея</label><select id="out" name="out" onchange="vis()">
 <option value="0" data-t="oBle">BLE-клавиатура</option><option value="1">OSC / WiFi</option></select></div>
 </div>
 <div class="card" id="b_radio">
 <h3 data-t="hRadio">Радио LoRa</h3>
-<div class="row"><div><label data-t="lRegion">Регион</label><select id="region"></select></div>
-<div><label data-t="lFreq">Частота</label><select id="chan"></select></div></div>
+<div class="row"><div><label for="region" data-t="lRegion">Регион</label><select id="region" name="region"></select></div>
+<div><label for="chan" data-t="lFreq">Частота</label><select id="chan" name="chan"></select></div></div>
 </div>
 <div class="card" id="b_keys">
 <h3 data-t="hKeys">Клавиши BLE</h3>
 <div class="row">
-<div><label data-t="lGoKey">Клавиша GO</label><select id="gokey"></select><button type="button" class="btn ghost" style="margin-top:6px;width:100%" onclick="captureKey('gokey',this)" data-t="bPressKey">Нажать клавишу&hellip;</button></div>
-<div><label data-t="lPanKey">Клавиша PANIC</label><select id="pankey"></select><button type="button" class="btn ghost" style="margin-top:6px;width:100%" onclick="captureKey('pankey',this)" data-t="bPressKey">Нажать клавишу&hellip;</button></div>
+<div><label for="gokey" data-t="lGoKey">Клавиша GO</label><select id="gokey" name="gokey"></select><button class="btn ghost wide" onclick="captureKey('gokey',this)" data-t="bPressKey">Нажать клавишу&hellip;</button></div>
+<div><label for="pankey" data-t="lPanKey">Клавиша PANIC</label><select id="pankey" name="pankey"></select><button class="btn ghost wide" onclick="captureKey('pankey',this)" data-t="bPressKey">Нажать клавишу&hellip;</button></div>
 </div>
-<div class="warn" data-t="wPressKey">«Нажать клавишу» считывает следующую клавишу с клавиатуры этого компьютера — быстрее, чем выбирать из списка, и не ограничено пресетами.</div>
+<div class="warn" data-t="wPressKey">Считывает следующую нажатую клавишу.</div>
 </div>
 <div class="card" id="b_wifi">
 <h3 data-t="hWifi">Сеть WiFi</h3>
-<label data-t="lNetName">Имя сети</label><input id="ssid" placeholder="сеть площадки" data-tph="phNetName">
-<label data-t="lPass">Пароль</label><input id="wpass" type="password" placeholder="оставить пустым, чтобы сохранить текущий" data-tph="phPass">
+<label for="ssid" data-t="lNetName">Имя сети</label><input id="ssid" name="ssid" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="сеть площадки" data-tph="phNetName">
+<label for="wpass" data-t="lPass">Пароль</label><input id="wpass" name="wpass" type="password" autocomplete="new-password" placeholder="оставить пустым, чтобы сохранить текущий" data-tph="phPass">
+<div class="note" data-t="wWifiHint">IP цели — адрес Mac с QLab в сети площадки, порт OSC по умолчанию 53000.</div>
 </div>
 <div class="card" id="b_osc">
 <h3 data-t="hOsc">Цель OSC</h3>
-<div class="row"><div><label data-t="lTargetIp">IP цели</label><input id="oscIp"></div>
-<div><label data-t="lPort">Порт</label><input id="oscPort" type="number"></div></div>
-<div class="row"><div><label data-t="lGoAddr">Адрес GO</label><input id="goAddr"></div>
-<div><label data-t="lPanAddr">Адрес PANIC</label><input id="panAddr"></div></div>
+<div class="row"><div><label for="oscIp" data-t="lTargetIp">IP цели</label><input id="oscIp" name="oscIp" type="text" inputmode="decimal" autocomplete="off" spellcheck="false"></div>
+<div><label for="oscPort" data-t="lPort">Порт</label><input id="oscPort" name="oscPort" type="number" inputmode="numeric" min="1" max="65535" autocomplete="off"></div></div>
+<div class="row"><div><label for="goAddr" data-t="lGoAddr">Адрес GO</label><input id="goAddr" name="goAddr" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+<div><label for="panAddr" data-t="lPanAddr">Адрес PANIC</label><input id="panAddr" name="panAddr" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"></div></div>
 </div>
-<div id="cfgerr" class="warn" style="display:none;color:#e5484d" role="alert"></div>
-<button class="btn" id="saveBtn" onclick="saveCfg()" data-t="bSave">Сохранить</button>
-<div class="warn" data-t="wReboot">Смена режима, региона или частоты перезагружает устройство.</div>
+<div id="cfgerr" class="warn" style="display:none;color:#ff8a80" role="alert"></div>
+<button class="btn wide" id="saveBtn" onclick="saveCfg()" data-t="bSave">Сохранить</button>
+<div class="note" data-t="wReboot">Смена режима или WiFi перезагружает пульт.</div>
 </div>
 
 <div class="page" id="p2" style="display:none">
 <div class="card">
-<canvas id="spec" width="640" height="220"></canvas>
+<canvas id="spec" width="640" height="220" role="img" aria-label="Спектр радиоканала / LoRa spectrum"></canvas>
 <div class="warn" data-t="wSweep">Свип ставит радиосвязь на паузу. Восстанавливается в течение секунды после остановки.</div>
-<button class="btn" id="sw" onclick="spec()" data-t="bStartSweep">Начать свип</button>
+<button class="btn wide" id="sw" onclick="spec()" data-t="bStartSweep">Начать свип</button>
 </div>
 </div>
 
 <div class="page" id="p4" style="display:none">
 <div class="card">
 <h3 data-t="hConn">Подключение</h3>
-<div class="warn"><span data-t="wQlab">Нужен режим OSC с целью, заданной в Настройках — цель:</span> <b id="qtarget">&mdash;</b>. <span data-t="wQlabPass">Если у воркспейса QLab есть код доступа, сначала подключитесь ниже.</span></div>
-<div class="row"><div><input id="qpass" placeholder="код доступа (если есть)" data-tph="phPasscode"></div>
-<div><button class="btn ghost" style="margin-top:0" onclick="qconnect()" data-t="bConnect">Подключить</button></div></div>
-<button class="btn ghost" onclick="qtest()" data-t="bTestConn">Проверить связь</button>
-<div id="qtestout" class="warn"></div>
+<div class="warn"><span data-t="wQlab">Нужен режим OSC — цель:</span> <b id="qtarget">&mdash;</b>. <span data-t="wQlabPass">Если у воркспейса QLab есть код доступа, сначала подключитесь ниже.</span></div>
+<div class="row align-end"><div><label for="qpass" data-t="lQPass">Код QLab</label><input id="qpass" name="qpass" type="text" autocomplete="off" placeholder="необязательно" data-tph="phPasscode"></div>
+<div><button class="btn ghost wide" style="margin-top:0" onclick="qconnect()" data-t="bConnect">Подключить</button></div></div>
+<button class="btn ghost wide" onclick="qtest()" data-t="bTestConn">Проверить связь</button>
+<div id="qtestout" class="warn" aria-live="polite"></div>
 </div>
 <div class="card">
 <button class="btn gobig" onclick="qcmd('/go')">GO</button>
@@ -142,7 +163,7 @@ h3{font-family:'Unbounded',system-ui,sans-serif;font-weight:400;font-size:11px;l
 <div class="card">
 <h3 data-t="hCueList">Список кью</h3>
 <div id="qcues" class="warn" data-t="tPressRefresh">Нажмите «Обновить», чтобы загрузить воркспейс.</div>
-<button class="btn ghost" onclick="qcues()" data-t="bRefresh">Обновить</button>
+<button class="btn ghost wide" onclick="qcues()" data-t="bRefresh">Обновить</button>
 </div>
 <div class="card">
 <h3 data-t="hActiveCues">Активные кью</h3>
@@ -152,19 +173,20 @@ h3{font-family:'Unbounded',system-ui,sans-serif;font-weight:400;font-size:11px;l
 
 <div class="page" id="p3" style="display:none">
 <div class="card">
-<label data-t="lOnlineUpd">Обновление онлайн</label>
-<div id="upline" class="warn" data-t="wInternet">Нужен интернет через сеть площадки.</div>
-<button class="btn ghost" onclick="checkUpd()" data-t="bCheckUpd">Проверить обновления</button>
-<button class="btn" id="instBtn" style="display:none" onclick="installUpd()" data-t="bInstallUpd">Установить обновление</button>
+<h3 data-t="lOnlineUpd">Обновление онлайн</h3>
+<div id="upline" class="warn" aria-live="polite" data-t="wInternet">Нужен интернет через сеть площадки.</div>
+<button class="btn ghost wide" onclick="checkUpd()" data-t="bCheckUpd">Проверить обновления</button>
+<button class="btn wide" id="instBtn" style="display:none" onclick="installUpd()" data-t="bInstallUpd">Установить обновление</button>
 </div>
 <div class="card">
-<label data-t="lManualFw">Файл прошивки вручную (.bin)</label><input type="file" id="fw">
-<button class="btn" id="otaBtn" onclick="ota()" data-t="bUploadFlash">Загрузить и прошить</button>
-<div class="warn" id="otamsg"></div>
-<button class="btn ghost" onclick="act('reboot')" data-t="bRebootDev">Перезагрузить устройство</button>
-<button class="btn red" onclick="factoryResetWeb()" data-t="bFactoryReset">Сброс к заводским</button>
+<label for="fw" data-t="lManualFw">Файл прошивки вручную (.bin)</label><input type="file" id="fw">
+<button class="btn wide" id="otaBtn" onclick="ota()" data-t="bUploadFlash">Загрузить и прошить</button>
+<div class="warn" id="otamsg" aria-live="polite"></div>
+<button class="btn ghost wide" onclick="act('reboot')" data-t="bRebootDev">Перезагрузить устройство</button>
+<button class="btn red wide" onclick="factoryResetWeb()" data-t="bFactoryReset">Сброс к заводским</button>
 </div>
 </div>
+</main>
 
 <script>
 let specOn=false,cfg=null;
@@ -183,15 +205,15 @@ bPressKey:['Нажать клавишу…','Press a key…'],
 wPressKey:['«Нажать клавишу» считывает следующую клавишу с клавиатуры этого компьютера — быстрее, чем выбирать из списка, и не ограничено пресетами.',
 '"Press a key" reads the next key you press on this computer\'s own keyboard - quicker than picking from the list, and not limited to the presets.'],
 hWifi:['Сеть WiFi','WiFi network'],lNetName:['Имя сети','Network name'],phNetName:['сеть площадки','venue WiFi'],
-lPass:['Пароль','Password'],phPass:['оставить пустым, чтобы сохранить текущий','leave empty to keep current'],
-hOsc:['Цель OSC','OSC target'],lTargetIp:['IP цели','Target IP'],lPort:['Порт','Port'],lGoAddr:['Адрес GO','GO address'],lPanAddr:['Адрес PANIC','PANIC address'],
-bSave:['Сохранить','Save'],wReboot:['Смена режима, региона или частоты перезагружает устройство.','Changing mode, region or frequency reboots the device.'],
+lPass:['Пароль','Password'],phPass:['пусто = текущий','empty = keep current'],
+hOsc:['Цель OSC','OSC target'],lTargetIp:['IP Mac с QLab','Mac IP (QLab)'],lPort:['Порт OSC','OSC port'],lGoAddr:['Адрес GO','GO address'],lPanAddr:['Адрес PANIC','PANIC address'],
+bSave:['Сохранить','Save'],wReboot:['Смена режима, выхода, региона или частоты перезагружает пульт. При смене WiFi эта страница отключится — откройте панель заново по IP на экране пульта (или gogo.local).','Mode, output, region or frequency changes reboot the remote. Changing WiFi disconnects this page — reopen the panel at the IP on the OLED (or gogo.local).'],
 wSweep:['Свип ставит радиосвязь на паузу. Восстанавливается в течение секунды после остановки.','Sweeping pauses the radio link. It reconnects within a second after stop.'],
 bStartSweep:['Начать свип','Start sweep'],bStopSweep:['Остановить свип','Stop sweep'],
 hConn:['Подключение','Connection'],
 wQlab:['Нужен режим OSC с целью, заданной в Настройках — цель:','Needs OSC mode with the target set in Settings — target:'],
 wQlabPass:['Если у воркспейса QLab есть код доступа, сначала подключитесь ниже.','If the QLab workspace has a passcode, connect below first.'],
-phPasscode:['код доступа (если есть)','passcode (if any)'],
+phPasscode:['необязательно','optional'],
 bConnect:['Подключить','Connect'],bTestConn:['Проверить связь','Test connection'],
 bPause:['Пауза','Pause'],bResume:['Продолжить','Resume'],bStop:['Стоп','Stop'],bPrev:['Пред.','Prev'],bNext:['След.','Next'],
 bLoad:['Загрузить','Load'],bReset:['Сброс','Reset'],
@@ -236,6 +258,7 @@ err_chan:['Выберите «Авто» или канал из сетки вы�
 err_wifi:['Имя сети — до 32 символов, пароль WiFi — до 64.','SSID up to 32 characters, WiFi password up to 64.'],
 err_net:['Устройство не ответило. Настройки не сохранены — проверьте WiFi и повторите.','Device did not respond. Settings were not saved - check WiFi and try again.'],
 err_default:['Настройки отклонены устройством. Проверьте значения полей.','Settings rejected by the device. Check field values.'],
+lQPass:['Код QLab','QLab pass'],wWifiHint:['IP цели — адрес Mac с QLab в сети площадки, порт OSC по умолчанию 53000.','Target IP is the Mac with QLab on the venue network, default OSC port 53000.'],
 };
 let lang=localStorage.getItem('gogoLang')||'ru';
 function li(){return lang=='ru'?0:1;}
@@ -360,7 +383,7 @@ let box=document.getElementById('cfgerr');
 let key=T['err_'+code]?'err_'+code:'err_default';
 box.textContent=t(key);box.style.display='block';toast(t(key));
 let map={oscIp:['oscIp'],oscPort:['oscPort'],oscAddr:['goAddr','panAddr'],key:['gokey','pankey'],mode:['mode','out'],region:['region','chan'],chan:['chan'],wifi:['ssid','wpass']};
-for(let id of(map[code]||[])){let el=document.getElementById(id);if(el)el.style.outline='2px solid #e5484d';}}
+let firstBad=null;for(let id of(map[code]||[])){let el=document.getElementById(id);if(el){el.style.outline='2px solid #e5484d';if(!firstBad)firstBad=el;}}if(firstBad&&firstBad.focus)try{firstBad.focus();}catch(e){}}
 async function saveCfg(){
 let box=document.getElementById('cfgerr');box.style.display='none';
 for(let id of['oscIp','oscPort','goAddr','panAddr','gokey','pankey','mode','out','region','chan'])document.getElementById(id).style.outline='';
@@ -378,13 +401,15 @@ f.append(i,document.getElementById(i).value);
 f.append('chan',document.getElementById('chan').value);
 let ns=document.getElementById('ssid').value,np=document.getElementById('wpass').value;
 if(ns!=cfg.ssid||np){f.append('ssid',ns);f.append('wpass',np);}
+let sb=document.getElementById('saveBtn');sb.disabled=true;
 try{
 let resp=await fetch('/api/config',{method:'POST',body:f});
 let r=await resp.json();
-if(!resp.ok||r.err){showCfgErr(r.err||'default');return;}
+if(!resp.ok||r.err){sb.disabled=false;showCfgErr(r.err||'default');return;}
+sb.disabled=false;
 document.getElementById('wpass').value='';
 toast(r.reboot?t('mSaved'):t('mSavedOnly'));
-}catch(e){showCfgErr('net');}}
+}catch(e){sb.disabled=false;showCfgErr('net');}}
 async function spec(){specOn=!specOn;
 document.getElementById('sw').textContent=specOn?t('bStopSweep'):t('bStartSweep');
 await fetch('/api/spectrum?on='+(specOn?1:0),{method:'POST'});
@@ -418,7 +443,7 @@ if(r.err){el.textContent=r.err;return;}
 let flat=[];walkCues(r.data||[],flat,0);
 el.innerHTML=flat.map(c=>'<div class="cue" style="padding-left:'+(6+c.d*14)+'px">'+
 '<span class="num">'+c.n+'</span><span class="nm">'+c.m+'</span>'+
-(c.n?'<button onclick="qsel(\''+c.n+'\')">&#8982;</button><button onclick="qgo(\''+c.n+'\')">&#9654;</button>':'')+
+(c.n?'<button class="cue-btn" aria-label="Cue '+c.n+' select" onclick="qsel(\''+c.n+'\')">&#8982;</button><button class="cue-btn" aria-label="Cue '+c.n+' GO" onclick="qgo(\''+c.n+'\')">&#9654;</button>':'')+
 '</div>').join('')||t('mEmpty');}catch(e){el.textContent=t('mFail');}}
 function qsel(n){qcmd('/playhead/'+n);}
 function qgo(n){qcmd('/cue/'+n+'/start');}

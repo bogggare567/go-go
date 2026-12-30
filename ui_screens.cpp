@@ -276,19 +276,23 @@ void drawPairSelect() {
   if (count == 0) {
     drawCenteredText("Scanning RX...", 20, 1);
     drawCenteredText("LED blinks", 32, 1);
-    String cur = String("Current: ") + peerTargetString();
-    drawCenteredText(cur.c_str(), 43, 1);
+    char cur[24];
+    if (pairedRxId == 0) snprintf(cur, sizeof(cur), "Current: ANY");
+    else snprintf(cur, sizeof(cur), "Current: %06lX", (unsigned long)(pairedRxId & 0xFFFFFF));
+    drawCenteredText(cur, 43, 1);
     drawCenteredText("hold any", 54, 1);
   } else {
     if (selectedPeerIndex >= count) selectedPeerIndex = 0;
     int idx = discoveredIndexByVisibleOrder(selectedPeerIndex);
-    String title = String(selectedPeerIndex + 1) + String("/") + String(count);
-    drawCenteredText(title.c_str(), 17, 1);
+    char title[12];
+    snprintf(title, sizeof(title), "%d/%d", selectedPeerIndex + 1, count);
+    drawCenteredText(title, 17, 1);
     if (idx >= 0) {
-      String id = String("RX ") + shortIdString(discoveredPeers[idx].id);
-      drawCenteredText(id.c_str(), 29, 1);
-      String rssi = String("RSSI ") + String(discoveredPeers[idx].rssi) + String(" dBm");
-      drawCenteredText(rssi.c_str(), 41, 1);
+      char line[32];
+      snprintf(line, sizeof(line), "RX %06lX", (unsigned long)(discoveredPeers[idx].id & 0xFFFFFF));
+      drawCenteredText(line, 29, 1);
+      snprintf(line, sizeof(line), "RSSI %d dBm", (int)discoveredPeers[idx].rssi);
+      drawCenteredText(line, 41, 1);
     }
     drawCenteredText("click next hold pair", 54, 1);
   }
@@ -303,7 +307,7 @@ void drawGoScreen() {
 
   display.setTextSize(1);
   display.setTextColor(SSD1306_WHITE);
-  String top;
+  const char* top = "";
   // Compact labels fit between battery (x<=13) and link icon (x>=104) in 8px height.
   if (controlMode == MODE_OSC_WIFI) {
     top = WiFi.status() == WL_CONNECTED ? "OSC ОК" : "OSC ЖДЕМ";
@@ -321,7 +325,7 @@ void drawGoScreen() {
     }
   }
   display.setFont(&CourierCyr7pt8b);
-  drawCenteredText(ru(top.c_str()), 2, 1);
+  drawCenteredText(ru(top), 2, 1);
   display.setFont(NULL);
 
   int btnX = 34, btnY = 14, btnW = 60, btnH = 32;
@@ -370,7 +374,7 @@ void drawGoSent() {
   const char* line = "SENT";
   if (controlMode == MODE_OSC_WIFI) line = "SENT OSC";
   else if (controlMode == MODE_BLE_HID) line = "SENT BLE";
-  else if (isLoRaRemote()) line = ackOk ? "SENT LORA" : "LORA TX FAIL";
+  else if (isLoRaRemote()) line = waitingForAck ? "LORA TX..." : (ackOk ? "SENT LORA" : "LORA TX FAIL");
   else if (isLoRaGateway()) line = "RX OUT";
   drawCenteredText(line, 50, 1);
 
@@ -397,9 +401,9 @@ void drawPanicSent() {
   const char* line = "SENT";
   if (controlMode == MODE_OSC_WIFI) line = "SENT OSC";
   else if (controlMode == MODE_BLE_HID) line = "SENT BLE";
-  else if (isLoRaRemote()) line = ackOk ? "SENT LORA" : "LORA TX FAIL";
+  else if (isLoRaRemote()) line = waitingForAck ? "LORA TX..." : (ackOk ? "SENT LORA" : "LORA TX FAIL");
   else if (isLoRaGateway()) line = "RX OUT";
-  drawCenteredText(line, 48, 1);
+  drawCenteredText(line, 50, 1);
 
   display.display();
 }
@@ -434,10 +438,11 @@ void drawLoraLinkOK() {
   drawLoRaIndicator(106, 0);
   drawCenteredText("LINK OK", 10, 2);
   display.setTextSize(1);
-  String peer = String(isLoRaRemote() ? "RX " : "TX ") + shortIdString(lastPeerId);
-  drawCenteredText(peer.c_str(), 32, 1);
-  String rssi = String("RSSI ") + String(lastPeerRssi) + String(" dBm");
-  drawCenteredText(rssi.c_str(), 45, 1);
+  char line[32];
+  snprintf(line, sizeof(line), "%s %06lX", isLoRaRemote() ? "RX" : "TX", (unsigned long)(lastPeerId & 0xFFFFFF));
+  drawCenteredText(line, 32, 1);
+  snprintf(line, sizeof(line), "RSSI %d dBm", (int)lastPeerRssi);
+  drawCenteredText(line, 45, 1);
   drawCenteredText("GO / 3x MENU", 55, 1);
   drawHoldProgress(PANIC_HOLD_MS);
   display.display();
@@ -450,6 +455,7 @@ void drawLoraLinkLost() {
   drawCenteredText("LINK LOST", 10, 2);
   display.setTextSize(1);
   drawCenteredText(isLoRaRemote() ? "RX disconnected" : "TX disconnected", 32, 1);
+  drawCenteredText(isLoRaRemote() ? "check RX power" : "check TX power", 44, 1);
   drawCenteredText("click retry hold menu", 55, 1);
   drawHoldProgress();
   display.display();
@@ -464,7 +470,7 @@ void drawNoConnection() {
     display.setFont(&CourierCyr7pt8b);
     drawCenteredText(ru("НЕТ WIFI"), 14, 2);
     display.setFont(NULL);
-    drawCenteredText("click retry hold menu", 40, 1);
+    drawCenteredText("click retry hold menu", 44, 1);
   } else if (controlMode == MODE_BLE_HID) {
     drawCenteredText("NO BLE", 14, 2);
     drawCenteredText(getUniqueName().c_str(), 36, 1);
@@ -473,7 +479,7 @@ void drawNoConnection() {
     drawCenteredText("NO LINK", 14, 2);
     drawCenteredText("RX not seen", 34, 1);
     drawCenteredText("menu: Pair RX", 44, 1);
-    drawCenteredText("click ping hold menu", 54, 1);
+    drawCenteredText("click ping hold menu", 56, 1);
   } else if (isLoRaGateway()) {
     if (loraInitFailed) {
       drawCenteredText("NO LORA", 14, 2);
@@ -505,37 +511,50 @@ void drawStatusScreen() {
 
   drawCenteredText("STATUS", 0, 2);
   display.setTextSize(1);
-  int y = 16;
+  // Common Mode row + exactly 3 mode rows = 4 info rows at 18, 27, 36, 45
+  // (ink bottoms 24, 33, 42, 51); footer at y=56 keeps a 5 px clear gap.
+  int y = 18;
 
-  display.setCursor(0, y); display.print("Mode: "); display.print(shortModeLabel(controlMode)); y += 8;
+  display.setCursor(0, y); display.print("Mode: "); display.print(shortModeLabel(controlMode)); y += 9;
 
   if (controlMode == MODE_OSC_WIFI) {
-    display.setCursor(0, y); display.print("WiFi: "); display.print(WiFi.status() == WL_CONNECTED ? "OK" : "OFF"); y += 8;
-    display.setCursor(0, y); display.print("RSSI: ");
-    if (WiFi.status() == WL_CONNECTED) { display.print(WiFi.RSSI()); display.print("dBm"); }
-    else display.print("N/A");
-    y += 8;
-    display.setCursor(0, y); display.print("IP: "); display.print(WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : "N/A"); y += 8;
-    display.setCursor(0, y); display.print("OSC: "); display.print(config.osc_ip); display.print(":"); display.print(config.osc_port);
+    display.setCursor(0, y); display.print("WiFi: ");
+    if (WiFi.status() == WL_CONNECTED) {
+      display.print("OK "); display.print(WiFi.RSSI()); display.print("dBm");
+    } else {
+      display.print("OFF");
+    }
+    y += 9;
+    display.setCursor(0, y); display.print("IP: "); display.print(WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : "N/A"); y += 9;
+    // Worst-case IPv4:port is 21 chars = 126 px: print without prefix when long so it never wraps.
+    char target[24];
+    snprintf(target, sizeof(target), "%s:%d", config.osc_ip, config.osc_port);
+    if (strlen(target) <= 16) {
+      display.setCursor(0, y); display.print("OSC: "); display.print(target);
+    } else {
+      display.setCursor(1, y); display.print(target);
+    }
   } else if (controlMode == MODE_BLE_HID) {
-    display.setCursor(0, y); display.print("BLE: "); display.print(bleConnected ? "Connected" : "Waiting"); y += 8;
-    display.setCursor(0, y); display.print("Device: "); display.print(getUniqueName()); y += 8;
-    display.setCursor(0, y); display.print("GO: "); display.print(keyName(goKeyCode)); y += 8;
-    display.setCursor(0, y); display.print("PANIC: "); display.print(keyName(panicKeyCode));
+    display.setCursor(0, y); display.print("BLE: "); display.print(bleConnected ? "Connected" : "Waiting"); y += 9;
+    display.setCursor(0, y); display.print("Device: "); display.print(getUniqueName()); y += 9;
+    display.setCursor(0, y); display.print("GO:"); display.print(keyName(goKeyCode));
+    display.print(" P:"); display.print(keyName(panicKeyCode));
   } else if (isLoRaRemote()) {
-    // Only 6 row slots fit below the title (16..56 in 8px steps) - device ID
-    // used to be a 7th line here, rendered off the bottom edge and never
-    // visible. RX id + RSSI share a line to make room for the hint instead.
-    display.setCursor(0, y); display.print("Radio: "); display.print(loraInitialized ? "OK" : "FAIL"); y += 8;
-    display.setCursor(0, y); display.print("Pair: "); display.print(peerTargetString()); y += 8;
+    display.setCursor(0, y); display.print("Pair: "); display.print(peerTargetString()); y += 9;
     display.setCursor(0, y); display.print("RX: "); display.print(loraPeerFound() ? shortIdString(lastPeerId) : "WAIT");
-    display.print(" RSSI:"); if (lastPeerId) display.print(lastPeerRssi); else display.print("--");
-    y += 8;
-    display.setCursor(0, y); display.print("CH: "); display.print(currentRegion().name); display.print(" "); display.print(radioCfg.freq, 2); if (freqAuto) display.print(" A");
+    display.print(" ");
+    if (lastPeerId) { display.print(lastPeerRssi); display.print("dBm"); } else display.print("--");
+    y += 9;
+    if (!loraInitialized) {
+      display.setCursor(0, y); display.print("Radio: FAIL");
+    } else {
+      display.setCursor(0, y); display.print("CH: "); display.print(currentRegion().name); display.print(" "); display.print(radioCfg.freq, 2); if (freqAuto) display.print(" A");
+    }
   } else if (isLoRaGateway()) {
-    display.setCursor(0, y); display.print("Radio: "); display.print(loraInitialized ? "OK" : "FAIL"); y += 8;
-    display.setCursor(0, y); display.print("Link: "); display.print(loraPeerFound() ? "OK" : "WAIT"); y += 8;
-    display.setCursor(0, y); display.print("TX: "); display.print(lastPeerId ? shortIdString(lastPeerId) : "WAIT"); y += 8;
+    display.setCursor(0, y); display.print("Link: ");
+    if (!loraInitialized) display.print("NO LORA"); else display.print(loraPeerFound() ? "OK" : "WAIT");
+    y += 9;
+    display.setCursor(0, y); display.print("TX: "); display.print(lastPeerId ? shortIdString(lastPeerId) : "WAIT"); y += 9;
     display.setCursor(0, y); display.print("Out: "); display.print(outputLabel(gatewayOutputMode)); display.print(" ");
     if (outputWantsOsc()) display.print(WiFi.status() == WL_CONNECTED ? "OK" : "WAIT");
     else if (outputWantsBle()) display.print(bleConnected ? "OK" : "WAIT");
@@ -639,7 +658,7 @@ void drawMenu() {
   for (int i = 0; i < visible && (menuScroll + i) < total; i++) {
     int idx = menuScroll + i;
     if (idx == currentMenuIndex) {
-      display.fillRect(0, y - 1, 128, 10, SSD1306_WHITE);
+      display.fillRect(0, y - 1, 128, 9, SSD1306_WHITE);
       display.setTextColor(SSD1306_BLACK);
     } else {
       display.setTextColor(SSD1306_WHITE);
@@ -699,7 +718,7 @@ void drawWebSetup() {
   if (webApActive()) {
     drawCenteredText("Join WiFi:", 14, 1);
     drawCenteredText(getUniqueName().c_str(), 25, 1);
-    drawCenteredText(("pass: " + webApPass()).c_str(), 36, 1);
+    { char pw[40]; snprintf(pw, sizeof(pw), "pass: %s", webApPass().c_str()); drawCenteredText(pw, 36, 1); }
     drawCenteredText(webUrl().c_str(), 46, 1);
   } else {
     drawCenteredText("On your network:", 14, 1);
@@ -769,7 +788,7 @@ void drawModeInfo() {
     display.setTextSize(1);
     display.setCursor(0, 18); display.print("Needs LoRa RX");
     display.setCursor(0, 30); display.print("Freq: "); display.print(radioCfg.freq, 1); display.print("MHz");
-    display.setCursor(0, 42); display.print("GO: instant, no ACK");
+    display.setCursor(0, 42); display.print("GO: 3x + ACK retry");
     drawCenteredText("click menu hold go", 54, 1);
   } else if (isLoRaGateway()) {
     drawCenteredText("LoRa RX", 0, 2);
