@@ -9,7 +9,7 @@
 // v15: replace menu Reboot with Power Off, force RX->OSC WiFi setup, improve LED diagnostics.
 // Goals: keep proven WiFi/OSC and BLE/HID, remove USB user mode,
 // make LoRa TX/RX link state obvious on OLED and LED, avoid automatic
-// long WiFi portals, and keep LoRa commands fire-and-forget for low latency.
+// long WiFi portals, and keep LoRa commands reliable via ACK retries without blocking GO.
 
 #include "gogo.h"
 
@@ -47,6 +47,14 @@ bool buttonPressed = false;
 bool longActionFired = false;
 unsigned long pressStart = 0;
 unsigned long lastScreenUpdate = 0;
+
+static bool debouncedButton = false;
+static uint32_t debEdgeStartAt = 0;
+static bool debEdgePending = false;
+
+static inline uint32_t msSince32(uint32_t nowMs, unsigned long prevMs) {
+  return (uint32_t)(nowMs - (uint32_t)prevMs);
+}
 
 unsigned long lastShortPressTime = 0;
 int shortPressCount = 0;
@@ -133,6 +141,9 @@ void setup() {
   display.display();
 
   pinMode(BUTTON_PIN, INPUT_PULLUP);
+  debouncedButton = (digitalRead(BUTTON_PIN) == LOW);
+  debEdgePending = false;
+  debEdgeStartAt = 0;
   pinMode(GO_LED_PIN, OUTPUT);
   pinMode(PIN_BATTERY_CTRL, OUTPUT);
   ledWrite(false);
@@ -217,7 +228,7 @@ void debugConsole() {
 #endif
 
 void loop() {
-  unsigned long now = millis();
+  uint32_t now = (uint32_t)millis();
 
 #if DEBUG_SERIAL
   debugConsole();
@@ -225,7 +236,7 @@ void loop() {
 
   webLoop();
 
-  if (now - lastBatteryRead >= BATTERY_READ_INTERVAL) {
+  if (msSince32(now, lastBatteryRead) >= BATTERY_READ_INTERVAL) {
     lastBatteryRead = now;
     updateBattery();
   }
@@ -241,7 +252,7 @@ void loop() {
   static unsigned long lastWifiRetry = 0;
   if ((controlMode == MODE_OSC_WIFI || (controlMode == MODE_LORA_GATEWAY && outputWantsOsc())) &&
       !webApActive() && wifiSsid[0] &&
-      WiFi.status() != WL_CONNECTED && now - lastWifiRetry >= 15000) {
+      WiFi.status() != WL_CONNECTED && msSince32(now, lastWifiRetry) >= 15000) {
     lastWifiRetry = now;
     WiFi.reconnect();
   }
@@ -273,11 +284,12 @@ void loop() {
 
     if (isLoRaRemote()) {
       sendHeartbeat();
-      // Fire-and-forget commands in v7; ACK retry is intentionally disabled.
+      retryPendingAck();
     }
 
     if (isLoRaGateway()) {
       sendGatewayBeacon();
+      serviceGatewayAck();
       gatewayWifiReady = outputWantsOsc() && (WiFi.status() == WL_CONNECTED);
     }
 
@@ -287,16 +299,43 @@ void loop() {
   }
 
   updateLoRaLinkScreen();
-  if (now - lastLedModeUpdate >= 100) {
+  if (msSince32(now, lastLedModeUpdate) >= 100) {
     lastLedModeUpdate = now;
     updateLedMode();
   }
   updateLed();
 
+  // Debounce GPIO0 (edge-anchored): anchor on the first edge of a contact burst,
+  // confirm after 20 ms once the pin sits at the new level, and discard short noise
+  // bursts that settle back to the old level within 40 ms. Clean 22-40 ms taps are
+  // preserved even when bounce rebounds occur inside the first 20 ms.
+  now = (uint32_t)millis();
+  bool rawNowPressed = (digitalRead(BUTTON_PIN) == LOW);
+  bool debEdgeFired = false;
+  uint32_t debEventEdgeAt = 0;
+  if (!debEdgePending && rawNowPressed != debouncedButton) {
+    debEdgePending = true;
+    debEdgeStartAt = now;
+  }
+  if (debEdgePending) {
+    uint32_t dt = msSince32(now, debEdgeStartAt);
+    if (dt >= BUTTON_DEBOUNCE_MS && rawNowPressed != debouncedButton) {
+      debouncedButton = rawNowPressed;
+      debEventEdgeAt = debEdgeStartAt;
+      debEdgeFired = true;
+      debEdgePending = false;
+    } else if (dt >= (BUTTON_DEBOUNCE_MS * 2)) {
+      debEdgePending = false;
+    }
+  }
+
   // Short-click resolver for main work screens.
-  // 1 click = GO, fast 3+ clicks = MENU. Panic is no longer a click sequence.
-  if (shortPressCount > 0 && (now - lastShortPressTime >= SHORT_PRESS_TIMEOUT)) {
-    if (currentScreen == SCREEN_GO || currentScreen == SCREEN_LORA_LINK_OK) {
+  // 1 click = GO, fast 3+ clicks = MENU. Never flush a pending click while the
+  // finger is down (raw or filtered) on the next click of a sequence.
+  if (shortPressCount > 0 && !debouncedButton && !rawNowPressed &&
+      msSince32(now, lastShortPressTime) >= SHORT_PRESS_TIMEOUT) {
+    if (currentScreen == SCREEN_GO || currentScreen == SCREEN_LORA_LINK_OK ||
+        currentScreen == SCREEN_GO_SENT || currentScreen == SCREEN_PANIC_SENT) {
       if (shortPressCount >= MENU_CLICK_COUNT) {
         previousScreen = currentScreen;
         currentMenuIndex = 0;
@@ -310,19 +349,19 @@ void loop() {
     shortPressCount = 0;
   }
 
-  bool state = digitalRead(BUTTON_PIN) == LOW;
+  bool state = debouncedButton;
 
   if (state && !buttonPressed) {
     buttonPressed = true;
     longActionFired = false;
-    pressStart = now;
+    pressStart = debEdgeFired ? debEventEdgeAt : now;
   }
 
   // v16.4: ALL hold actions fire while the button is still held (like PANIC
   // always did), paired with the on-screen progress bar. Release after a
   // fired hold is ignored, so it never turns into an accidental click.
   if (state && buttonPressed && !longActionFired) {
-    unsigned long held = now - pressStart;
+    uint32_t held = msSince32(now, pressStart);
 
     if ((currentScreen == SCREEN_GO || currentScreen == SCREEN_LORA_LINK_OK) &&
         held >= PANIC_HOLD_MS) {
@@ -354,7 +393,8 @@ void loop() {
   }
 
   if (!state && buttonPressed) {
-    unsigned long dur = now - pressStart;
+    uint32_t releaseEdgeAt = debEdgeFired ? debEventEdgeAt : now;
+    uint32_t dur = msSince32(releaseEdgeAt, pressStart);
     buttonPressed = false;
     DBG("[BTN] release dur="); DBGLN(dur);
 
@@ -408,7 +448,7 @@ void loop() {
       }
     }
 
-    else if (currentScreen == SCREEN_GO) {
+    else if (currentScreen == SCREEN_GO || currentScreen == SCREEN_GO_SENT || currentScreen == SCREEN_PANIC_SENT) {
       if (dur < PANIC_HOLD_MS) {
         shortPressCount++;
         lastShortPressTime = now;
@@ -471,21 +511,23 @@ void loop() {
     }
   }
 
+  now = (uint32_t)millis();
+  // Confirmation screen returns to GO after MESSAGE_DURATION even while ACK retries
+  // continue in the background, so the next cue is never blocked by the overlay screen.
   if ((currentScreen == SCREEN_GO_SENT || currentScreen == SCREEN_PANIC_SENT) &&
-      !waitingForAck && (now - messageTime >= MESSAGE_DURATION)) {
+      (msSince32(now, messageTime) >= MESSAGE_DURATION)) {
     setScreen(SCREEN_GO);
   }
 
-  if ((currentScreen == SCREEN_GO_SENT || currentScreen == SCREEN_PANIC_SENT) &&
-      waitingForAck && (now - messageTime >= 4500)) {
+  // Safety net only: retryPendingAck() finishes long before 4.5 s and never jumps
+  // to SCREEN_NO_CONNECTION for a single command ACK timeout (heartbeats own link state).
+  if (waitingForAck && msSince32(now, messageTime) >= 4500) {
     waitingForAck = false;
     ackOk = false;
-    setScreen(SCREEN_NO_CONNECTION);
-    messageTime = now;
   }
 
   // Live redraw (faster while the button is held, for the hold progress bar)
-  if (now - lastScreenUpdate >= (buttonPressed ? 80UL : 200UL)) {
+  if (msSince32(now, lastScreenUpdate) >= (buttonPressed ? 80UL : 200UL)) {
     lastScreenUpdate = now;
 
     switch (currentScreen) {

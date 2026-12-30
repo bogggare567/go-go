@@ -50,6 +50,7 @@ void processLoRaPacket();
 void sendHeartbeat();
 void sendGatewayBeacon();
 void retryPendingAck();
+void serviceGatewayAck();
 void cycleFrequency();
 void cycleOutput();
 

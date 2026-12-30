@@ -4,9 +4,15 @@
 struct PeerState {
   uint32_t senderId;
   uint16_t lastCounter;
+  uint32_t seenMask;       // sliding window: bit k = counter (lastCounter - k) already seen
+  unsigned long lastSeen;
   bool used;
 };
 PeerState peerTable[8];
+
+static bool peerAckCapable = false;
+static uint8_t noAckCmdStreak = 0;
+static const uint8_t LEGACY_NO_ACK_STREAK = 4;
 
 void IRAM_ATTR loraSetFlag() {
   loraEventFlag = true;
@@ -153,6 +159,8 @@ bool initLoRa() {
     searchActive = false;
     lastLinkSeen = 0;  // start the grid search on the first loop pass
   }
+  peerAckCapable = false;
+  noAckCmdStreak = 0;
   return true;
 }
 
@@ -208,38 +216,74 @@ bool sendPacket(uint8_t type, uint32_t targetId, uint8_t ackCmd) {
   return transmitPacket(type, targetId, ackCmd, radioCfg.counter++);
 }
 
+static uint16_t pendingCommandCounter = 0;
+
 bool sendCommand(uint8_t type, uint32_t targetId) {
-  // GO/PANIC path: bypass the heartbeat throttle and send 3 copies with the
-  // SAME counter — the gateway dedupes repeats, extra copies only add
-  // resilience against a single lost packet.
+  // Command path: 3 immediate copies with one shared counter for low-latency first hit,
+  // then background ACK retries in retryPendingAck() with the same counter if needed.
   if (!loraInitialized) return false;
   uint16_t counter = radioCfg.counter++;
   bool ok = false;
   for (int i = 0; i < 3; i++) {
     if (transmitPacket(type, targetId, 0, counter)) ok = true;
-    delay(8);
+    if (i < 2) delay(8);
   }
+  if (!peerAckCapable && noAckCmdStreak >= LEGACY_NO_ACK_STREAK) {
+    // Peer never ACKs (legacy v16.20 gateway): keep pure legacy 3-copy burst and
+    // do not flood the half-duplex channel with retries that also deafen us to PONG.
+    waitingForAck = false;
+    ackOk = ok;
+    retryCount = 0;
+    return ok;
+  }
+  waitingForAck = ok;
+  ackOk = false;
+  pendingCommand = type;
+  pendingTarget = targetId;
+  pendingCommandCounter = counter;
+  retryCount = 0;
+  lastTxTime = (unsigned long)millis();
   return ok;
 }
 
 bool acceptNewPacket(uint32_t sender, uint16_t counter) {
+  uint32_t now = (uint32_t)millis();
   for (auto &peer : peerTable) {
     if (peer.used && peer.senderId == sender) {
-      // uint16 wraparound-safe monotonic check (window of 32767).
-      int16_t diff = (int16_t)(counter - peer.lastCounter);
-      if (diff <= 0) return false;
-      peer.lastCounter = counter;
+      peer.lastSeen = now;
+      int16_t diff = (int16_t)((int)counter - (int)peer.lastCounter);
+      if (diff > 0) {
+        uint32_t shift = ((uint32_t)diff >= 32u) ? 32u : (uint32_t)diff;
+        peer.seenMask = (shift >= 32u) ? 1u : ((peer.seenMask << shift) | 1u);
+        peer.lastCounter = counter;
+        return true;
+      }
+      if (diff == 0) return false;
+      uint32_t age = (uint32_t)(-(int32_t)diff);
+      if (age >= 32u) return false;
+      uint32_t bit = 1u << age;
+      if (peer.seenMask & bit) return false;
+      peer.seenMask |= bit;
       return true;
     }
   }
-  for (auto &peer : peerTable) {
-    if (!peer.used) {
-      peer.used = true;
-      peer.senderId = sender;
-      peer.lastCounter = counter;
-      return true;
+  int slot = -1;
+  for (int i = 0; i < 8; ++i) {
+    if (!peerTable[i].used) { slot = i; break; }
+  }
+  if (slot < 0) {
+    // Full peer table: evict the least recently heard peer instead of disabling dedupe.
+    slot = 0;
+    for (int i = 1; i < 8; ++i) {
+      if ((uint32_t)(now - (uint32_t)peerTable[i].lastSeen) >
+          (uint32_t)(now - (uint32_t)peerTable[slot].lastSeen)) slot = i;
     }
   }
+  peerTable[slot].used = true;
+  peerTable[slot].senderId = sender;
+  peerTable[slot].lastCounter = counter;
+  peerTable[slot].seenMask = 1u;
+  peerTable[slot].lastSeen = now;
   return true;
 }
 
@@ -268,6 +312,15 @@ void emitGatewayAction(uint8_t type, uint32_t fromSender) {
   blinkLedOnce();
 }
 
+static bool gatewayAckPending = false;
+static uint32_t gatewayAckTarget = 0;
+static uint8_t gatewayAckCode = 0;   // bit7: 1=PANIC / 0=GO, bits6..0: low 7 bits of command counter
+static uint32_t gatewayAckDueAt = 0;
+
+static inline uint8_t makeAckCode(uint8_t cmdType, uint16_t cmdCounter) {
+  return (uint8_t)(((cmdType == PKT_PANIC) ? 0x80u : 0x00u) | (uint8_t)(cmdCounter & 0x7Fu));
+}
+
 void processLoRaPacket() {
   if (!loraEventFlag || !loraInitialized) return;
   loraEventFlag = false;
@@ -279,48 +332,75 @@ void processLoRaPacket() {
   uint16_t calc = crc16_ccitt((const uint8_t*)&p, offsetof(LoRaPacket, crc));
   if (calc != p.crc || p.version != 1) return;
   if (p.targetId != 0xFFFFFFFF && p.targetId != deviceId) return;
-  if (!acceptNewPacket(p.senderId, p.counter)) return;
+
+  bool isCommand = (p.type == PKT_GO || p.type == PKT_PANIC);
+  // Only commands advance the dedupe window: PING/BEACON/HOP traffic must never
+  // consume sequence numbers and drop a delayed or reordered command.
+  bool isNewCmd = isCommand ? acceptNewPacket(p.senderId, p.counter) : true;
 
   lastPacket = p;
-  lastPeerId = p.senderId;
-  lastPeerRssi = (int16_t)lora.getRSSI();
-  lastPeerSnr = lora.getSNR();
-  rememberDiscoveredPeer(p.senderId, lastPeerRssi, lastPeerSnr);
-  lastLinkSeen = millis();
-  linkOK = true;
-  rxPacketCount++;
+  uint32_t nowRx = (uint32_t)millis();
 
   if (isLoRaGateway()) {
+    lastPeerId = p.senderId;
+    lastPeerRssi = (int16_t)lora.getRSSI();
+    lastPeerSnr = lora.getSNR();
+    rememberDiscoveredPeer(p.senderId, lastPeerRssi, lastPeerSnr);
+    lastLinkSeen = nowRx;
+    linkOK = true;
+    rxPacketCount++;
+
     if (p.type == PKT_PING) {
       sendPacket(PKT_PONG, p.senderId, 0);
-    } else if (p.type == PKT_GO || p.type == PKT_PANIC) {
-      lastRxCommand = p.type;
-      lastCommandSeen = millis();
-      emitGatewayAction(p.type, p.senderId);
-      setScreen((p.type == PKT_GO) ? SCREEN_GO_SENT : SCREEN_PANIC_SENT);
-      messageTime = millis();
+    } else if (isCommand) {
+      // Schedule one ACK after a short quiet gap so it is sent once per burst and
+      // arrives when the remote has finished transmitting and is listening.
+      gatewayAckTarget = p.senderId;
+      gatewayAckCode = makeAckCode(p.type, p.counter);
+      gatewayAckDueAt = nowRx + 110u;
+      gatewayAckPending = true;
+      if (isNewCmd) {
+        lastRxCommand = p.type;
+        lastCommandSeen = nowRx;
+        emitGatewayAction(p.type, p.senderId);
+        setScreen((p.type == PKT_GO) ? SCREEN_GO_SENT : SCREEN_PANIC_SENT);
+        messageTime = (unsigned long)millis();
+      }
     }
   } else if (isLoRaRemote()) {
+    bool fromPaired = (pairedRxId == 0 || pairedRxId == p.senderId);
+    if (fromPaired) {
+      lastPeerId = p.senderId;
+      lastPeerRssi = (int16_t)lora.getRSSI();
+      lastPeerSnr = lora.getSNR();
+      lastLinkSeen = nowRx;
+      linkOK = true;
+    }
+    rememberDiscoveredPeer(p.senderId, (int16_t)lora.getRSSI(), lora.getSNR());
+    rxPacketCount++;
+
     if (p.type == PKT_PONG || p.type == PKT_BEACON) {
-      if (pairedRxId == 0 || pairedRxId == p.senderId) {
-        linkOK = true;
-        lastLinkSeen = millis();
-      }
+      // linkOK / lastLinkSeen already updated above only for the paired gateway
     } else if (p.type == PKT_HOP && freqAuto) {
-      // Master announced a channel change: follow immediately. The master
-      // keeps announcing on the old channel briefly, then joins us.
-      if ((pairedRxId == 0 || pairedRxId == p.senderId) &&
-          p.ackCommand < gridCount()) {
+      if (fromPaired && p.ackCommand < gridCount()) {
         radioCfg.freq = gridFreq(p.ackCommand);
         tuneTo(radioCfg.freq);
-        lastLinkSeen = millis();
+        lastLinkSeen = nowRx;
+        linkOK = true;
       }
-    } else if (p.type == PKT_ACK && waitingForAck && p.targetId == deviceId && p.ackCommand == pendingCommand) {
-      waitingForAck = false;
-      retryCount = 0;
-      ackOk = true;
-      messageTime = millis();
-      setScreen((pendingCommand == PKT_GO) ? SCREEN_GO_SENT : SCREEN_PANIC_SENT);
+    } else if (p.type == PKT_ACK && fromPaired) {
+      peerAckCapable = true;
+      noAckCmdStreak = 0;
+      if (waitingForAck && p.targetId == deviceId &&
+          p.ackCommand == makeAckCode(pendingCommand, pendingCommandCounter)) {
+        waitingForAck = false;
+        retryCount = 0;
+        ackOk = true;
+        messageTime = (unsigned long)millis();
+        if (currentScreen == SCREEN_GO_SENT || currentScreen == SCREEN_PANIC_SENT) {
+          setScreen((pendingCommand == PKT_GO) ? SCREEN_GO_SENT : SCREEN_PANIC_SENT);
+        }
+      }
     }
   }
 }
@@ -328,53 +408,76 @@ void processLoRaPacket() {
 void sendHeartbeat() {
   if (!isLoRaRemote() || !loraInitialized) return;
   if (searchActive) return;  // don't spray pings across bins while scanning
-  unsigned long now = millis();
+  uint32_t now = (uint32_t)millis();
 
   // Jittered interval: a fixed 2 s cycle drifts into alignment with the
   // gateway's 2 s beacon and the packets then collide in bursts.
   static unsigned long pingJitter = 0;
-  if (now - lastPingTime >= PING_INTERVAL + pingJitter) {
-    lastPingTime = now;
+  if ((uint32_t)(now - (uint32_t)lastPingTime) >= PING_INTERVAL + pingJitter) {
     pingJitter = (unsigned long)random(0, 500);
-    sendPacket(PKT_PING, pairedRxId ? pairedRxId : 0xFFFFFFFF, 0);
+    if (sendPacket(PKT_PING, pairedRxId ? pairedRxId : 0xFFFFFFFF, 0)) {
+      lastPingTime = now;
+    }
   }
 
-  if (lastLinkSeen == 0 || now - lastLinkSeen > LINK_TIMEOUT) {
+  if (lastLinkSeen == 0 || (uint32_t)(now - (uint32_t)lastLinkSeen) > LINK_TIMEOUT) {
     linkOK = false;
   }
 }
 
 void sendGatewayBeacon() {
   if (!isLoRaGateway() || !loraInitialized) return;
-  unsigned long now = millis();
+  uint32_t now = (uint32_t)millis();
   // Beacon is a discovery aid. While a remote is actively pinging us there
   // is nothing to discover, and beaconing only risks colliding with pings.
-  bool linkAlive = (lastPeerId != 0) && (now - lastLinkSeen < 3000);
-  if (!linkAlive && now - lastBeaconTime >= BEACON_INTERVAL) {
-    lastBeaconTime = now;
-    sendPacket(PKT_BEACON, 0xFFFFFFFF, 0);
+  bool linkAlive = (lastPeerId != 0) && ((uint32_t)(now - (uint32_t)lastLinkSeen) < 3000);
+  if (!linkAlive && (uint32_t)(now - (uint32_t)lastBeaconTime) >= BEACON_INTERVAL) {
+    if (sendPacket(PKT_BEACON, 0xFFFFFFFF, 0)) {
+      lastBeaconTime = now;
+    }
   }
-  if (lastLinkSeen == 0 || now - lastLinkSeen > LINK_TIMEOUT) {
+  if (lastLinkSeen == 0 || (uint32_t)(now - (uint32_t)lastLinkSeen) > LINK_TIMEOUT) {
     linkOK = false;
   }
+}
+
+void serviceGatewayAck() {
+  if (!gatewayAckPending || !isLoRaGateway() || !loraInitialized) return;
+  uint32_t now = (uint32_t)millis();
+  // Due check in unsigned wrap-safe form (dueAt is always only ~110 ms in the future).
+  if ((uint32_t)(now - gatewayAckDueAt) > 0x7FFFFFFFu) return;
+  gatewayAckPending = false;
+  // Use the gateway's own monotonic counter in p.counter (same space as PONG/BEACON)
+  // so v16.20 remotes never see a foreign counter sequence from the gateway senderId.
+  transmitPacket(PKT_ACK, gatewayAckTarget, gatewayAckCode, radioCfg.counter++);
 }
 
 void retryPendingAck() {
   if (!waitingForAck || !isLoRaRemote()) return;
 
-  unsigned long now = millis();
-  if (now - lastTxTime < ACK_TIMEOUT) return;
+  uint32_t now = (uint32_t)millis();
+  if ((uint32_t)(now - (uint32_t)lastTxTime) < ACK_TIMEOUT) return;
 
-  if (retryCount < MAX_RETRIES - 1) {
+  if (retryCount < MAX_RETRIES) {
     retryCount++;
-    lastTxTime = now;
-    sendPacket(pendingCommand, pendingTarget, 0);
-  } else {
-    waitingForAck = false;
-    ackOk = false;
-    linkOK = false;
-    setScreen(SCREEN_NO_CONNECTION);
-    messageTime = now;
+    // Re-send with the exact same counter: the gateway dedupes if the command
+    // already arrived and re-ACKs, and a new gateway execution never happens.
+    // Copies run back-to-back in RadioLib (spaced by LoRa airtime, no extra delay).
+    transmitPacket(pendingCommand, pendingTarget, 0, pendingCommandCounter);
+    transmitPacket(pendingCommand, pendingTarget, 0, pendingCommandCounter);
+    lastTxTime = (unsigned long)millis();
+    return;
+  }
+
+  // Exhausted retries: report command delivery failure honestly on the command
+  // screen without forcing linkOK=false (link health is judged by heartbeats).
+  waitingForAck = false;
+  ackOk = false;
+  retryCount = 0;
+  if (!peerAckCapable && noAckCmdStreak < 255) noAckCmdStreak++;
+  if (currentScreen == SCREEN_GO_SENT || currentScreen == SCREEN_PANIC_SENT) {
+    messageTime = (unsigned long)millis();
+    setScreen((pendingCommand == PKT_GO) ? SCREEN_GO_SENT : SCREEN_PANIC_SENT);
   }
 }
 
@@ -617,7 +720,7 @@ uint8_t gridIndexOf(float freq) {
 // PING on each bin and listens for the PONG the gateway always returns.
 // Starts at the last known bin, so a reconnect is typically instant.
 static void slaveAutoStep() {
-  unsigned long now = millis();
+  uint32_t now = (uint32_t)millis();
 
   if (linkOK) {
     if (searchActive) {
@@ -632,24 +735,28 @@ static void slaveAutoStep() {
 
   if (!searchActive) {
     // Give the normal ping/pong 6 s to recover before we start hunting.
-    if (lastLinkSeen != 0 && now - lastLinkSeen < 6000) return;
+    if (lastLinkSeen != 0 && (uint32_t)(now - (uint32_t)lastLinkSeen) < 6000) return;
     searchActive = true;
     searchDwelling = false;
     searchIdx = gridIndexOf(radioCfg.freq);
   }
 
-  static unsigned long searchPauseUntil = 0;
-  if (searchPauseUntil) {
-    if (now < searchPauseUntil) return;
-    searchPauseUntil = 0;
+  static uint32_t searchPauseStart = 0;
+  static bool searchPauseActive = false;
+  if (searchPauseActive) {
+    if ((uint32_t)(now - searchPauseStart) < 700u) return;
+    searchPauseActive = false;
   }
 
   if (searchDwelling) {
-    if (now - searchDwellStart < 250) return;  // PONG listen window
+    if ((uint32_t)(now - (uint32_t)searchDwellStart) < 250u) return;  // PONG listen window
     searchDwelling = false;
     searchIdx = (searchIdx + 1) % gridCount();
     // Full pass done without an answer: breathe briefly, then retry.
-    if (searchIdx == gridIndexOf(radioCfg.freq)) searchPauseUntil = now + 700;
+    if (searchIdx == gridIndexOf(radioCfg.freq)) {
+      searchPauseStart = (uint32_t)now;
+      searchPauseActive = true;
+    }
     return;
   }
 

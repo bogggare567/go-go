@@ -174,8 +174,9 @@ const unsigned long PING_INTERVAL = 2000;
 const unsigned long BEACON_INTERVAL = 2000;
 const unsigned long LINK_TIMEOUT = 5200;   // 2 missed pings + margin; single loss must not drop the link
 
-const unsigned long ACK_TIMEOUT = 700;
-const int MAX_RETRIES = 3;
+const unsigned long ACK_TIMEOUT = 280;             // interval between ACK retry rounds
+const int MAX_RETRIES = 6;                          // background ACK retry rounds before giving up
+const unsigned long BUTTON_DEBOUNCE_MS = 20;        // GPIO0 contact bounce filter
 
 // ============================================================================
 // Battery / LED

@@ -320,10 +320,10 @@ void performGO() {
     sendKeyPress(goKeyCode);
     ackOk = true;
   } else if (isLoRaRemote()) {
-    // Command path must be fast: fire-and-forget.
-    // Link heartbeat/PONG runs in the background, but GO does not wait for ACK.
+    // 3 initial copies plus background ACK retries; ackOk becomes true on gateway ACK.
     waitingForAck = false;
-    ackOk = sendCommand(PKT_GO, pairedRxId ? pairedRxId : 0xFFFFFFFF);
+    ackOk = false;
+    sendCommand(PKT_GO, pairedRxId ? pairedRxId : 0xFFFFFFFF);
   } else if (isLoRaGateway()) {
     emitGatewayAction(PKT_GO, deviceId);
     ackOk = true;
@@ -350,9 +350,10 @@ void performPanic() {
     sendKeyPress(panicKeyCode);
     ackOk = true;
   } else if (isLoRaRemote()) {
-    // Command path must be fast: fire-and-forget.
+    // 3 initial copies plus background ACK retries; ackOk becomes true on gateway ACK.
     waitingForAck = false;
-    ackOk = sendCommand(PKT_PANIC, pairedRxId ? pairedRxId : 0xFFFFFFFF);
+    ackOk = false;
+    sendCommand(PKT_PANIC, pairedRxId ? pairedRxId : 0xFFFFFFFF);
   } else if (isLoRaGateway()) {
     emitGatewayAction(PKT_PANIC, deviceId);
     ackOk = true;
