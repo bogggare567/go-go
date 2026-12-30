@@ -1,5 +1,7 @@
 {
-  "version": "v16.19",
-  "url": "https://raw.githubusercontent.com/bogggare567/go-go/main/firmware/go-go.bin",
-  "notes": "Removed the boot-time LED self-test screen; unified every hint line on the OLED to one style (click X hold Y) and fixed a real bug where the Status screen's device ID line rendered below the visible area in LoRa TX mode; web panel and WiFi Setup's own OSC fields are now bilingual (RU/EN toggle, remembers your choice) - OLED stays English until it has a Cyrillic-capable font"
+  "version": "v16.20",
+  "url": "https://soundkorb.ru/firmware/go-go/go-go.bin",
+  "size": 1724064,
+  "sha256": "17f63c82786f3ad3003bab1bb406f4e5fbea7380a381dbc9a70d62bd5a07755f",
+  "notes": "Strict atomic web validation of OSC IP/port/addresses, mode, region and new-region channel with clear inline errors; online OTA fetches manifest from soundkorb.ru and verifies URL allowlist, size and SHA-256 before flashing; manual .bin upload reports real errors instead of false success; factory reset reliably erases WiFi NVS and settings and LoRa region is chosen before first radio start; NVS values sanity-checked on boot; RadioLib 8 support"
 }

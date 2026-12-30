@@ -12,6 +12,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Run host Python and native C++ tests
+        run: |
+          python3 docs/tests/test_logic.py
+          python3 docs/tests/test_oled_layout.py
+          python3 docs/tests/check_animations.py
+          g++ -std=c++17 -Wall -Wextra -O1 -fsanitize=address,undefined docs/tests/test_native.cpp -o /tmp/test_native
+          /tmp/test_native .
+
+      - name: Setup Node.js for web panel test
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run web panel JS tests
+        run: node docs/tests/test_web_panel.mjs
+
       - name: Install arduino-cli
         uses: arduino/setup-arduino-cli@v2
 

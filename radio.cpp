@@ -108,7 +108,20 @@ bool initLoRa() {
   if (loraInitialized) return true;
 
   DBGLN("[LORA] begin");
+#if defined(RADIOLIB_VERSION_MAJOR) && RADIOLIB_VERSION_MAJOR >= 8
+  // RadioLib 8 uses ConfigLoRa_t with frequency/bandwidth in Hz (not MHz/kHz).
+  ConfigLoRa_t cfg;
+  cfg.frequency = (uint32_t)(radioCfg.freq * 1000000.0f + 0.5f);
+  cfg.bandwidth = (uint32_t)(radioCfg.bw * 1000.0f + 0.5f);
+  cfg.spreadingFactor = radioCfg.sf;
+  cfg.codingRate = radioCfg.cr;
+  cfg.syncWord = RADIOLIB_LORA_SYNC_WORD_PRIVATE;
+  cfg.power = radioCfg.power;
+  cfg.preambleLength = 8;
+  int state = lora.begin(cfg);
+#else
   int state = lora.begin(radioCfg.freq, radioCfg.bw, radioCfg.sf, radioCfg.cr);
+#endif
   if (state != RADIOLIB_ERR_NONE) {
     DBG("[LORA] begin failed: ");
     DBGLN(state);
@@ -446,7 +459,7 @@ void exitSpectrum() {
   spectrumActive = false;
   if (loraInitialized) {
     lora.standby();
-    lora.setFrequency(radioCfg.freq);
+    setLoraFrequencyMhz(radioCfg.freq);
     lora.startReceive();
   }
   // Re-link fast: the remote pings immediately instead of waiting a cycle.
@@ -459,16 +472,29 @@ void exitSpectrum() {
 // Grid: 0.2 MHz steps across the region band, inset 0.1 MHz from the edges.
 // A LoRa signal is 125 kHz wide, so a finer grid would just overlap itself.
 uint8_t gridCount() {
-  const RegionPlan& r = currentRegion();
-  int n = (int)((r.scanTo - r.scanFrom - 0.2f) / 0.2f) + 1;
-  if (n < 1) n = 1;
-  if (n > 255) n = 255;
-  return (uint8_t)n;
+  return gridCountForRegion(radioCfg.region);
+}
+
+uint8_t gridCountForRegion(uint8_t regionIdx) {
+  const RegionPlan& r = regionPlan(regionIdx);
+  return gogo::gridCountForSpan(r.scanFrom, r.scanTo);
 }
 
 float gridFreq(uint8_t idx) {
-  const RegionPlan& r = currentRegion();
+  return gridFreqForRegion(radioCfg.region, idx);
+}
+
+float gridFreqForRegion(uint8_t regionIdx, uint8_t idx) {
+  const RegionPlan& r = regionPlan(regionIdx);
   return r.scanFrom + 0.1f + 0.2f * idx;
+}
+
+int16_t setLoraFrequencyMhz(float mhz) {
+#if defined(RADIOLIB_VERSION_MAJOR) && RADIOLIB_VERSION_MAJOR >= 8
+  return lora.setFrequency((uint32_t)(mhz * 1000000.0f + 0.5f));
+#else
+  return lora.setFrequency(mhz);
+#endif
 }
 
 // master hop hysteresis: 6 s of sustained noise, quiet link, >=60 s between hops
@@ -482,7 +508,7 @@ float searchStatusFreq() { return searchFreqNow; }
 
 static void tuneTo(float f) {
   lora.standby();
-  lora.setFrequency(f);
+  setLoraFrequencyMhz(f);
   lora.startReceive();
 }
 
@@ -495,7 +521,7 @@ static uint8_t pickCleanestBin() {
   float bestRssi = 1000.0f;
   for (uint8_t i = 0; i < gridCount(); i++) {
     lora.standby();
-    lora.setFrequency(gridFreq(i));
+    setLoraFrequencyMhz(gridFreq(i));
     lora.startReceive();
     // Worst of 3 samples: a bursty interferer OFF during one sample must
     // not make a channel look clean.
@@ -629,7 +655,7 @@ static void slaveAutoStep() {
 
   searchFreqNow = gridFreq(searchIdx);
   lora.standby();
-  lora.setFrequency(searchFreqNow);
+  setLoraFrequencyMhz(searchFreqNow);
   lora.startReceive();
   transmitPacket(PKT_PING, pairedRxId ? pairedRxId : 0xFFFFFFFF, 0, radioCfg.counter++);
   searchDwelling = true;
@@ -649,7 +675,7 @@ void spectrumSweepStep() {
   for (int i = 0; i < 8; i++) {
     float f = r.scanFrom + (r.scanTo - r.scanFrom) * spectrumPos / 63.0f;
     lora.standby();
-    lora.setFrequency(f);
+    setLoraFrequencyMhz(f);
     lora.startReceive();
     delay(2);
     float rssi = lora.getRSSI(false);   // instantaneous, not packet RSSI

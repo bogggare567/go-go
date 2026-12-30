@@ -182,7 +182,7 @@ void debugConsole() {
                       currentRegion().name, currentRegion().scanFrom, currentRegion().scanTo);
         for (uint8_t i = 0; i < gridCount(); i++) {
           lora.standby();
-          lora.setFrequency(gridFreq(i));
+          setLoraFrequencyMhz(gridFreq(i));
           lora.startReceive();
           float worst = -200.0f;
           for (int k = 0; k < 3; k++) {
@@ -193,7 +193,7 @@ void debugConsole() {
           Serial.printf("[SPECTRUM] %.2f MHz  %.0f dBm\n", gridFreq(i), worst);
         }
         lora.standby();
-        lora.setFrequency(radioCfg.freq);
+        setLoraFrequencyMhz(radioCfg.freq);
         if (wasInit) lora.startReceive(); else stopLoRa();
         break;
       }

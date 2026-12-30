@@ -49,7 +49,9 @@ Two boards make a long-range kit: one remote (TX) + one gateway (RX) next to the
 
 ## Quick start — flash a ready-made binary
 
-No Arduino IDE needed, just Python and a USB cable:
+**Easiest (Chrome / Edge / Yandex on desktop):** open <https://soundkorb.ru/flash> and click **Прошить GO-GO**. It downloads the matching v16.20 images from soundkorb.ru, verifies SHA-256 and image headers, checks for ESP32-S3, erases flash (clean install) and writes all four partitions to their real offsets.
+
+**Command line (any OS, Safari/Firefox included):** Python + esptool and a USB data cable:
 
 ```bash
 pip install esptool
@@ -58,7 +60,7 @@ pip install esptool
 ls /dev/cu.usb*        # macOS — usually /dev/cu.usbserial-XXXX
 # Windows: check Device Manager for the COM port
 
-esptool.py \
+esptool \
   --chip esp32s3 \
   --port /dev/cu.usbserial-XXXX \
   --baud 921600 \
@@ -118,7 +120,7 @@ see [docs/osc_setup.md](docs/osc_setup.md) for the step-by-step.
 
 ## Roadmap
 
-The firmware is a working beta (v15). Planned next — see [docs/ROADMAP.md](docs/ROADMAP.md):
+Current firmware release: v16.20 (OTA manifest and binaries are published at https://soundkorb.ru/firmware/go-go/version.json). Planned next — see [docs/ROADMAP.md](docs/ROADMAP.md):
 
 - Region-aware frequency plans (EU868 / US915 / RU864 …) and auto-selection of the cleanest channel
 - Remappable BLE keys with presets (QLab / Ableton / presentation)

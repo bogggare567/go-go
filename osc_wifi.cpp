@@ -98,21 +98,31 @@ static bool runWiFiManager(bool tryAutoConnectFirst) {
     ? wm.autoConnect(getUniqueName().c_str(), "password123")
     : wm.startConfigPortal(getUniqueName().c_str(), "password123");
 
-  // Mirror whatever WiFiManager ended up with into our own NVS, so the next
-  // boot's seed step above has something to try.
-  safeCopy(wifiSsid, WiFi.SSID().c_str(), sizeof(wifiSsid));
-  safeCopy(wifiPass, WiFi.psk().c_str(), sizeof(wifiPass));
-  saveWifiCreds();
+  // Only mirror credentials into NVS after a real join: a cancelled or timed-out
+  // portal can leave WiFi.SSID() empty and would otherwise wipe known-good creds.
+  if ((ok || WiFi.status() == WL_CONNECTED) && WiFi.SSID().length() > 0) {
+    safeCopy(wifiSsid, WiFi.SSID().c_str(), sizeof(wifiSsid));
+    safeCopy(wifiPass, WiFi.psk().c_str(), sizeof(wifiPass));
+    saveWifiCreds();
+  }
 
   String ipStr = p_ip.getValue();
-  if (isValidIP(ipStr.c_str())) {
-    int port = atoi(p_port.getValue());
+  String portStr = p_port.getValue();
+  String addrStr = p_addr.getValue();
+  String panicStr = p_panic.getValue();
+  if (gogo::isValidIPv4(ipStr.c_str())) {
     safeCopy(config.osc_ip, ipStr.c_str(), sizeof(config.osc_ip));
-    safeCopy(config.osc_address, p_addr.getValue(), sizeof(config.osc_address));
-    safeCopy(config.panic_address, p_panic.getValue(), sizeof(config.panic_address));
-    if (port >= 1 && port <= 65535) config.osc_port = port;
-    saveOscConfig();
   }
+  if (gogo::isValidPortText(portStr.c_str())) {
+    config.osc_port = atoi(portStr.c_str());
+  }
+  if (gogo::isValidOscAddress(addrStr.c_str())) {
+    safeCopy(config.osc_address, addrStr.c_str(), sizeof(config.osc_address));
+  }
+  if (gogo::isValidOscAddress(panicStr.c_str())) {
+    safeCopy(config.panic_address, panicStr.c_str(), sizeof(config.panic_address));
+  }
+  saveOscConfig();
 
   if (ok) {
     WiFi.setAutoReconnect(true);

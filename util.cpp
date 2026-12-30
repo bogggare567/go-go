@@ -31,13 +31,7 @@ String getUniqueName() {
 }
 
 bool isValidIP(const char* ip) {
-  int parts[4];
-  int count = sscanf(ip, "%d.%d.%d.%d", &parts[0], &parts[1], &parts[2], &parts[3]);
-  if (count != 4) return false;
-  for (int i = 0; i < 4; i++) {
-    if (parts[i] < 0 || parts[i] > 255) return false;
-  }
-  return true;
+  return gogo::isValidIPv4(ip);
 }
 
 const char* ru(const char* utf8) {

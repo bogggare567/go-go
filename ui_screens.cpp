@@ -130,8 +130,10 @@ void drawCenteredText(const char* text, int y, int size, uint16_t color) {
   uint16_t w, h;
   display.setTextSize(size);
   display.setTextColor(color);
+  // Adafruit_GFX: for GFXfont y is the baseline (y1 negative), for the classic
+  // font y1 == 0. Solving for visual top-left (x, y) keeps both exact.
   display.getTextBounds(text, 0, 0, &x1, &y1, &w, &h);
-  display.setCursor((SCREEN_WIDTH - w) / 2, y);
+  display.setCursor((SCREEN_WIDTH - w) / 2 - x1, y - y1);
   display.print(text);
 }
 
@@ -302,19 +304,20 @@ void drawGoScreen() {
   display.setTextSize(1);
   display.setTextColor(SSD1306_WHITE);
   String top;
+  // Compact labels fit between battery (x<=13) and link icon (x>=104) in 8px height.
   if (controlMode == MODE_OSC_WIFI) {
-    top = WiFi.status() == WL_CONNECTED ? "OSC ОК" : "OSC ЖДЁМ";
+    top = WiFi.status() == WL_CONNECTED ? "OSC ОК" : "OSC ЖДЕМ";
   } else if (controlMode == MODE_BLE_HID) {
-    top = bleConnected ? "BLE ОК" : "BLE ЖДЁМ";
+    top = bleConnected ? "BLE ОК" : "BLE ЖДЕМ";
   } else if (controlMode == MODE_LORA_REMOTE) {
-    top = loraPeerFound() ? String("TX ОК ") + shortIdString(lastPeerId) : "TX ПОИСК";
+    top = loraPeerFound() ? "TX ОК" : "TX ПОИСК";
   } else if (controlMode == MODE_LORA_GATEWAY) {
     if (!loraPeerFound()) {
-      top = "RX ЖДЁМ";
+      top = "RX ЖДЕМ";
     } else if (outputWantsBle()) {
-      top = bleConnected ? "RX BLE ОК" : "RX BLE ЖДЁМ";
+      top = bleConnected ? "BLE ОК" : "BLE ЖДЕМ";
     } else if (outputWantsOsc()) {
-      top = (WiFi.status() == WL_CONNECTED) ? "RX OSC ОК" : "RX OSC ЖДЁМ";
+      top = (WiFi.status() == WL_CONNECTED) ? "OSC ОК" : "OSC ЖДЕМ";
     }
   }
   display.setFont(&CourierCyr7pt8b);

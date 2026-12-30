@@ -30,6 +30,9 @@ void spectrumSweepStep();
 // TX (slave) finds its master by CAD-scanning the grid for beacons.
 uint8_t gridCount();
 float gridFreq(uint8_t idx);
+uint8_t gridCountForRegion(uint8_t regionIdx);       // grid size for any region, not radioCfg.region
+float gridFreqForRegion(uint8_t regionIdx, uint8_t idx);
+int16_t setLoraFrequencyMhz(float mhz);   // RadioLib 7 (MHz) / 8 (Hz) unit bridge
 uint8_t gridIndexOf(float freq);
 void radioAutoStep();     // call from loop(); dispatches master/slave logic
 float searchStatusFreq(); // frequency currently being probed by the slave scan

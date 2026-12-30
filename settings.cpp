@@ -26,6 +26,13 @@ void loadOscConfig() {
   String ssid = prefs.isKey("ssid") ? prefs.getString("ssid", "") : "";
   String wpass = prefs.isKey("wpass") ? prefs.getString("wpass", "") : "";
   prefs.end();
+
+  // Guard against stale/corrupted NVS so RAM (and the web form) always holds valid values.
+  if (!isValidIP(ip.c_str())) ip = "192.168.1.100";
+  if (!gogo::isValidOscAddress(addr.c_str(), sizeof(config.osc_address))) addr = "/go";
+  if (!gogo::isValidOscAddress(panic.c_str(), sizeof(config.panic_address))) panic = "/panic";
+  if (port < 1 || port > 65535) port = 53000;
+
   safeCopy(wifiSsid, ssid.c_str(), sizeof(wifiSsid));
   safeCopy(wifiPass, wpass.c_str(), sizeof(wifiPass));
 
@@ -67,6 +74,11 @@ bool loadControlMode() {
   panicKeyCode = prefs.getUChar("pankey", 0x29); // Esc
   prefs.end();
 
+  if (!gogo::isValidMode(value)) value = MODE_OSC_WIFI;
+  if (!gogo::isValidOutput(gatewayOutputMode)) gatewayOutputMode = OUT_BLE;
+  if (!gogo::isValidKeyCode(goKeyCode)) goKeyCode = 0x2C;        // Space
+  if (!gogo::isValidKeyCode(panicKeyCode)) panicKeyCode = 0x29;  // Esc
+
   if (!saved) {
     modeConfigured = false;
     controlMode = MODE_OSC_WIFI;
@@ -74,12 +86,9 @@ bool loadControlMode() {
     return false;
   }
 
-  if (value < MODE_OSC_WIFI || value > MODE_LORA_GATEWAY) value = MODE_OSC_WIFI;
   controlMode = (ControlMode)value;
   selectedMode = controlMode;
   modeConfigured = true;
-
-  if (gatewayOutputMode > OUT_OSC) gatewayOutputMode = OUT_BLE;
   return true;
 }
 
@@ -119,6 +128,18 @@ void loadRadioConfig() {
   regionConfigured = prefs.getBool("regset", false);
   freqAuto = prefs.getBool("fauto", true);
   prefs.end();
+
+  if (radioCfg.region >= regionCount()) {
+    radioCfg.region = 0;
+    regionConfigured = false;
+  }
+  if (!isfinite(radioCfg.freq)) radioCfg.freq = 868.0f;
+  static const float VALID_BW[] = {31.25f, 62.5f, 125.0f, 250.0f, 500.0f};
+  bool bwOk = false;
+  for (float b : VALID_BW) if (radioCfg.bw == b) bwOk = true;
+  if (!bwOk) radioCfg.bw = 125.0f;
+  if (radioCfg.sf < 5 || radioCfg.sf > 12) radioCfg.sf = 7;
+  if (radioCfg.cr < 5 || radioCfg.cr > 8) radioCfg.cr = 5;
 
   // v16.7: a manual channel is a bin of the full grid. Older configs stored
   // an index into the short curated list (or none at all) - recomputing the

@@ -75,27 +75,50 @@ bool initSelectedMode(bool allowWifiPortal) {
   return false;
 }
 
-void factoryReset() {
+void clearAllSettings() {
   display.clearDisplay();
   display.setTextColor(SSD1306_WHITE);
   drawCenteredText("RESET", 16, 2);
   drawCenteredText("Erasing config", 40, 1);
   display.display();
 
-  // Clears whatever WiFiManager's own portal flow persisted into the
-  // ESP-IDF WiFi NVS (it briefly turns WiFi.persistent(true) on to save a
-  // freshly-entered network) - without this, a factory reset would not
-  // fully forget a network joined through the portal.
+  // STA must be up or ESP-IDF skips erasing STA NVS when WiFi was OFF (BLE mode).
+  WiFi.mode(WIFI_STA);
+  WiFi.disconnect(true, true);  // wifioff=true, eraseap=true
+
+  // Also clear WiFiManager's persisted params (its portal briefly enables
+  // WiFi.persistent(true) to save a freshly entered network).
   WiFiManager wm;
   wm.resetSettings();
 
-  prefs.begin("osc", false); prefs.clear(); prefs.end();
-  prefs.begin("system", false); prefs.clear(); prefs.end();
-  prefs.begin("radio", false); prefs.clear(); prefs.end();
+  // Only Preferences namespaces used by this firmware ("osc", "system", "radio").
+  const char* ns[] = {"osc", "system", "radio"};
+  for (const char* name : ns) {
+    if (prefs.begin(name, false)) {
+      prefs.clear();
+      prefs.end();
+    }
+  }
+  if (bleStarted) NimBLEDevice::deleteAllBonds();
+}
 
-  WiFi.disconnect(true, true);
+void factoryReset() {
+  clearAllSettings();
   delay(1200);
   ESP.restart();
+}
+
+// LoRa must never transmit on an unchosen default region on first setup, and a
+// failed WiFi join must not skip region selection. Non-LoRa modes never need it.
+// Returns true when switching to SCREEN_REGION_SELECT; confirmRegionSelection()
+// brings LoRa and mode outputs up on the chosen region afterwards.
+static bool beginRegionSelectIfNeeded() {
+  if (!isLoRaMode() || regionConfigured) return false;
+  selectedRegion = (radioCfg.region < regionCount()) ? radioCfg.region : 0;
+  previousScreen = SCREEN_GO;
+  setScreen(SCREEN_REGION_SELECT);
+  drawRegionSelect();
+  return true;
 }
 
 void startModeNow(uint8_t mode) {
@@ -111,15 +134,8 @@ void startModeNow(uint8_t mode) {
   modeConfigured = true;
 
   showSimpleMessage("Mode saved", modeLabel(mode), 500);
+  if (beginRegionSelectIfNeeded()) return;
   bool ready = initSelectedMode(mode == MODE_OSC_WIFI);
-
-  // First LoRa use out of the box: ask for the region once.
-  if (isLoRaMode() && ready && !regionConfigured) {
-    selectedRegion = radioCfg.region;
-    previousScreen = SCREEN_GO;
-    setScreen(SCREEN_REGION_SELECT);
-    return;
-  }
 
   // Important UX rule: after choosing LoRa TX, immediately choose/pair the RX.
   // Do not drop the user to the GO screen before target selection.
@@ -148,6 +164,8 @@ void startRxNow(uint8_t out) {
   String msg = String("RX -> ") + String(outputFullLabel(out));
   showSimpleMessage("Mode saved", msg.c_str(), 500);
 
+  if (beginRegionSelectIfNeeded()) return;
+
   bool ready = false;
   if (out == OUT_OSC) {
     // Explicit first-time setup path for RX->OSC:
@@ -170,13 +188,6 @@ void startRxNow(uint8_t out) {
     ready = initSelectedMode(false);
   }
 
-  if (ready && !regionConfigured) {
-    selectedRegion = radioCfg.region;
-    previousScreen = SCREEN_GO;
-    setScreen(SCREEN_REGION_SELECT);
-    return;
-  }
-
   if (ready) {
     setScreen(SCREEN_GO);
   } else {
@@ -197,13 +208,8 @@ void restartIntoMode(uint8_t mode) {
   selectedMode = (ControlMode)mode;
   modeConfigured = true;
   showSimpleMessage("Mode saved", modeLabel(mode), 500);
+  if (beginRegionSelectIfNeeded()) return;
   bool ready = initSelectedMode(mode == MODE_OSC_WIFI);
-  if (isLoRaMode() && ready && !regionConfigured) {
-    selectedRegion = radioCfg.region;
-    previousScreen = SCREEN_GO;
-    setScreen(SCREEN_REGION_SELECT);
-    return;
-  }
   if (mode == MODE_LORA_REMOTE && ready) {
     selectedPeerIndex = 0;
     setScreen(SCREEN_PAIR_SELECT);
@@ -222,6 +228,7 @@ void restartIntoRxOutput(uint8_t out) {
   selectedMode = MODE_LORA_GATEWAY;
   modeConfigured = true;
   showSimpleMessage("RX output", outputFullLabel(out), 500);
+  if (beginRegionSelectIfNeeded()) return;
   bool ready = false;
   if (out == OUT_OSC) {
     // Explicit setup path when switching RX output to OSC from the menu.
@@ -237,12 +244,6 @@ void restartIntoRxOutput(uint8_t out) {
     ready = radioOk && gatewayWifiReady;
   } else {
     ready = initSelectedMode(false);
-  }
-  if (ready && !regionConfigured) {
-    selectedRegion = radioCfg.region;
-    previousScreen = SCREEN_GO;
-    setScreen(SCREEN_REGION_SELECT);
-    return;
   }
   setScreen(ready ? SCREEN_GO : SCREEN_NO_CONNECTION);
   messageTime = millis();
@@ -268,6 +269,8 @@ void afterBoot() {
   }
 
   DBG("[MODE] saved: "); DBGLN(modeLabel(controlMode));
+
+  if (beginRegionSelectIfNeeded()) return;
 
   // Saved mode must boot fast. Do not open long WiFi portals automatically.
   // If WiFi is missing, show NO WIFI; user can click retry or open menu -> WiFi Setup.
@@ -510,15 +513,27 @@ void confirmRegionSelection() {
   applyRadioFreq();
   regionConfigured = true;
   saveRadioConfig();
-  restartLoRa();
-  showSimpleMessage("Region saved", currentRegion().name, 600);
   if (previousScreen == SCREEN_MENU) {
+    restartLoRa();
+    showSimpleMessage("Region saved", currentRegion().name, 600);
     setScreen(SCREEN_MENU);
-  } else if (isLoRaRemote()) {
+    return;
+  }
+  // Region chosen before first LoRa start: now bring up LoRa and mode outputs.
+  bool ready = initSelectedMode(false);
+  showSimpleMessage("Region saved", currentRegion().name, 600);
+  if (ready && isLoRaRemote()) {
     selectedPeerIndex = 0;
     setScreen(SCREEN_PAIR_SELECT);
-  } else {
+  } else if (ready && isLoRaGateway() && outputWantsOsc() && WiFi.status() != WL_CONNECTED) {
+    // Click retries with WiFiManager portal; hold opens the menu (Web Setup etc.).
+    setScreen(SCREEN_NO_CONNECTION);
+    messageTime = millis();
+  } else if (ready) {
     setScreen(SCREEN_GO);
+  } else {
+    setScreen(SCREEN_NO_CONNECTION);
+    messageTime = millis();
   }
 }
 

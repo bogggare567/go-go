@@ -2,6 +2,7 @@
 #pragma once
 
 #include "config.h"
+#include "validation.h"
 #include "util.h"
 #include "settings.h"
 #include "battery.h"

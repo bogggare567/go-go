@@ -7,7 +7,8 @@ bool outputWantsBle();
 bool bleOutputActive();
 
 bool initSelectedMode(bool allowWifiPortal = true);
-void factoryReset();
+void clearAllSettings();   // erase NVS + WiFi credentials, no reboot
+void factoryReset();       // clearAllSettings() + reboot
 void startModeNow(uint8_t mode);
 void startRxNow(uint8_t out);
 void restartIntoMode(uint8_t mode);

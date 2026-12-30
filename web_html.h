@@ -104,7 +104,8 @@ h3{font-family:'Unbounded',system-ui,sans-serif;font-weight:400;font-size:11px;l
 <div class="row"><div><label data-t="lGoAddr">Адрес GO</label><input id="goAddr"></div>
 <div><label data-t="lPanAddr">Адрес PANIC</label><input id="panAddr"></div></div>
 </div>
-<button class="btn" onclick="saveCfg()" data-t="bSave">Сохранить</button>
+<div id="cfgerr" class="warn" style="display:none;color:#e5484d" role="alert"></div>
+<button class="btn" id="saveBtn" onclick="saveCfg()" data-t="bSave">Сохранить</button>
 <div class="warn" data-t="wReboot">Смена режима, региона или частоты перезагружает устройство.</div>
 </div>
 
@@ -158,9 +159,10 @@ h3{font-family:'Unbounded',system-ui,sans-serif;font-weight:400;font-size:11px;l
 </div>
 <div class="card">
 <label data-t="lManualFw">Файл прошивки вручную (.bin)</label><input type="file" id="fw">
-<button class="btn" onclick="ota()" data-t="bUploadFlash">Загрузить и прошить</button>
+<button class="btn" id="otaBtn" onclick="ota()" data-t="bUploadFlash">Загрузить и прошить</button>
 <div class="warn" id="otamsg"></div>
 <button class="btn ghost" onclick="act('reboot')" data-t="bRebootDev">Перезагрузить устройство</button>
+<button class="btn red" onclick="factoryResetWeb()" data-t="bFactoryReset">Сброс к заводским</button>
 </div>
 </div>
 
@@ -169,10 +171,8 @@ let specOn=false,cfg=null;
 // Two-language dictionary: [ru, en] pairs, keyed by the data-t attribute
 // name used on static elements (applyLang() walks those) and referenced
 // directly as T.key[lang] from JS for dynamically-built strings. Owner
-// ask: OLED stays English for now (no Cyrillic font yet), but everything
-// people actually type into on a computer - this panel, WiFi Setup's own
-// fields - should be readable in either language via one toggle, not a
-// silent mix.
+// v16.19+ OLED statuses are localized too, and everything people type into
+// on a computer is readable in either language via one toggle.
 const T={
 tabStatus:['Статус','Status'],tabSettings:['Настройки','Settings'],tabSpectrum:['Спектр','Spectrum'],tabFirmware:['Прошивка','Firmware'],
 hMode:['Режим','Mode'],lOpMode:['Режим работы','Operating mode'],oBle:['BLE-клавиатура','BLE keyboard'],
@@ -201,6 +201,9 @@ lOnlineUpd:['Обновление онлайн','Online update'],wInternet:['Н�
 bCheckUpd:['Проверить обновления','Check for updates'],bInstallUpd:['Установить обновление','Install update'],
 lManualFw:['Файл прошивки вручную (.bin)','Manual firmware file (.bin)'],bUploadFlash:['Загрузить и прошить','Upload & flash'],
 bRebootDev:['Перезагрузить устройство','Reboot device'],
+bFactoryReset:['Сброс к заводским','Factory reset'],
+mFactoryConfirm:['Стереть все настройки, WiFi и привязки BLE и перезагрузить устройство?','Erase all settings, WiFi and BLE pairings and reboot the device?'],
+mResetting:['Сброс настроек…','Resetting settings…'],
 mSent:['отправлено','sent'],
 lModeK:['Режим','Mode'],lLink:['Связь','Link'],lNoLink:['нет связи','no link'],
 lRegionFreq:['Регион / частота','Region / freq'],lAuto:[' (авто)',' (auto)'],
@@ -208,7 +211,7 @@ lPeer:['Партнёр','Peer'],lRssiSnr:['RSSI / SNR','RSSI / SNR'],lPackets:['
 lConnected:['подключено','connected'],lWaiting:['ожидание','waiting'],lKeysGP:['Клавиши GO / PANIC','GO / PANIC keys'],
 lNoNet:['нет сети','no network'],lOscTarget:['Цель OSC','OSC target'],lBattery:['Батарея','Battery'],lDeviceId:['ID устройства','Device ID'],
 mChecking:['Проверка…','Checking…'],mUpdAvail:['Доступно обновление: ','Update available: '],mInstalled:[' (установлено ',' (installed '],
-mUpToDate:['Установлена последняя версия (','Up to date ('],mCheckFail:['Проверка не удалась','Check failed'],
+mUpToDate:['У вас последняя версия (','You have the latest version ('],mCheckFail:['Проверка не удалась','Check failed'],
 mFlashing:['Загрузка и прошивка… не выключайте питание','Downloading & flashing… do not power off'],
 mDoneReboot:['Готово — перезагрузка','Done — rebooting'],mError:['ОШИБКА: ','FAILED: '],mRebootingDev:['Устройство перезагружается…','Device rebooting…'],
 oAuto:['Авто (RX выбирает, TX следует)','Auto (RX picks, TX follows)'],
@@ -222,6 +225,17 @@ mConnectSent:['connect отправлен','connect sent'],
 mLoadingCues:['Загрузка…','Loading…'],mEmpty:['пусто','empty'],mFail:['ошибка','failed'],
 mChooseBin:['выберите файл .bin','choose a .bin'],mUploading:['Загрузка… не выключайте питание','Uploading… do not power off'],
 mDoneRebootShort:['Готово — перезагрузка','Done — rebooting'],mErrorShort:['ОШИБКА','FAILED'],
+mLostConnCheck:['Связь с устройством потеряна. Проверьте питание и экран: при успехе версия обновится после перезагрузки.','Connection to the device was lost. Check power and the screen: on success the version updates after reboot.'],
+err_oscIp:['Проверьте IP цели: четыре числа 0–255 через точку, например 192.168.1.50.','Check target IP: four numbers 0-255 separated by dots, e.g. 192.168.1.50.'],
+err_oscPort:['Проверьте порт OSC: целое число от 1 до 65535 (по умолчанию 53000).','Check OSC port: integer from 1 to 65535 (default 53000).'],
+err_oscAddr:['Адрес OSC должен начинаться с «/», без пробелов, длиной от 2 до 31 символа (например /go и /panic).','OSC address must start with "/" without spaces, 2 to 31 characters long (e.g. /go and /panic).'],
+err_key:['Выберите клавишу из списка или через «Нажать клавишу…».','Choose a key from the list or via "Press a key…".'],
+err_mode:['Проверьте выбранный режим и выход гейтвея.','Check the selected mode and gateway output.'],
+err_region:['Проверьте регион и канал LoRa.','Check LoRa region and channel.'],
+err_chan:['Выберите «Авто» или канал из сетки выбранного региона.','Choose Auto or a channel from the selected region grid.'],
+err_wifi:['Имя сети — до 32 символов, пароль WiFi — до 64.','SSID up to 32 characters, WiFi password up to 64.'],
+err_net:['Устройство не ответило. Настройки не сохранены — проверьте WiFi и повторите.','Device did not respond. Settings were not saved - check WiFi and try again.'],
+err_default:['Настройки отклонены устройством. Проверьте значения полей.','Settings rejected by the device. Check field values.'],
 };
 let lang=localStorage.getItem('gogoLang')||'ru';
 function li(){return lang=='ru'?0:1;}
@@ -293,42 +307,84 @@ let qt=document.getElementById('qtarget');if(qt)qt.textContent=s.osc;}catch(e){}
 async function loadCfg(){cfg=await(await fetch('/api/config')).json();
 let r=document.getElementById('region');r.innerHTML=cfg.regions.map((n,i)=>'<option value="'+i+'">'+n+'</option>').join('');
 r.value=cfg.region;fillChan();
+document.getElementById('chan').value=cfg.freqAuto?'auto':String(cfg.chan);
 let ks=cfg.keys.map(k=>'<option value="'+k.c+'">'+k.n+'</option>').join('');
 document.getElementById('gokey').innerHTML=ks;document.getElementById('pankey').innerHTML=ks;
 for(let[i,v]of[['mode',cfg.mode],['out',cfg.out],['gokey',cfg.goKey],['pankey',cfg.panicKey],
 ['oscIp',cfg.oscIp],['oscPort',cfg.oscPort],['goAddr',cfg.go],['panAddr',cfg.panic],['ssid',cfg.ssid]])
 document.getElementById(i).value=v;
 vis();}
-let updUrl='';
-async function checkUpd(){document.getElementById('upline').textContent=t('mChecking');
+let updReady=false;
+async function checkUpd(){updReady=false;
+document.getElementById('instBtn').style.display='none';
+document.getElementById('upline').textContent=t('mChecking');
 try{let r=await(await fetch('/api/otacheck')).json();
-if(r.err){document.getElementById('upline').textContent=r.err;return;}
-if(r.latest&&r.latest!=r.cur){updUrl=r.url;
+if(r.err){document.getElementById('upline').textContent=t('mCheckFail')+': '+r.err;return;}
+if(r.latest&&r.latest!=r.cur){updReady=true;
 document.getElementById('upline').innerHTML='<b class="ok">'+t('mUpdAvail')+r.latest+'</b>'+t('mInstalled')+r.cur+')';
 document.getElementById('instBtn').style.display='';
 toast(t('mUpdAvail')+r.latest);}
-else document.getElementById('upline').textContent=t('mUpToDate')+r.cur+')';}
+else if(r.latest){document.getElementById('upline').textContent=t('mUpToDate')+r.cur+')';}
+else document.getElementById('upline').textContent=t('mCheckFail');}
 catch(e){document.getElementById('upline').textContent=t('mCheckFail');}}
-async function installUpd(){if(!updUrl)return;
+async function installUpd(){if(!updReady)return;
+let b=document.getElementById('instBtn');b.disabled=true;
 document.getElementById('upline').textContent=t('mFlashing');
-let f=new FormData();f.append('url',updUrl);
-try{let r=await(await fetch('/api/otainstall',{method:'POST',body:f})).json();
-document.getElementById('upline').textContent=r.ok?t('mDoneReboot'):t('mError')+(r.err||'');}
-catch(e){document.getElementById('upline').textContent=t('mRebootingDev');}}
+try{let resp=await fetch('/api/otainstall',{method:'POST',body:new FormData()});
+let r=await resp.json();
+if(resp.ok&&r.ok){updReady=false;b.style.display='none';document.getElementById('upline').textContent=t('mDoneReboot');}
+else{document.getElementById('upline').textContent=t('mError')+(r.err||resp.status);b.disabled=false;}}
+catch(e){document.getElementById('upline').textContent=t('mLostConnCheck');b.disabled=false;}}
 setTimeout(checkUpd,1500);
 function fillChan(){let c=document.getElementById('chan');
+let ri=parseInt(document.getElementById('region').value,10)||0;
+let list=(cfg.grids&&cfg.grids[ri])?cfg.grids[ri]:cfg.channels;
+let prev=c.value||'auto';
 c.innerHTML='<option value="auto">'+t('oAuto')+'</option>'+
-cfg.channels.map((f,i)=>'<option value="'+i+'">'+f.toFixed(2)+' MHz</option>').join('');
-c.value=cfg.freqAuto?'auto':cfg.chan;}
+list.map((f,i)=>'<option value="'+i+'">'+f.toFixed(2)+' MHz</option>').join('');
+let idx=parseInt(prev,10);
+let ok=(prev=='auto')||(!isNaN(idx)&&idx>=0&&idx<list.length);
+c.value=ok?prev:'auto';}
 document.getElementById('region').addEventListener('change',fillChan);
-async function saveCfg(){let f=new FormData();
+function validIPv4Js(v){
+if(!v||v.length>15)return false;
+let parts=v.split('.');
+if(parts.length!=4)return false;
+for(let p of parts){if(!/^\d{1,3}$/.test(p))return false;if(p.length>1&&p[0]=='0')return false;if(parseInt(p,10)>255)return false;}
+return true;}
+function validOscAddrJs(v){
+if(!v||v[0]!='/'||v.length<2||v.length>31)return false;
+return /^[\x21-\x7e]+$/.test(v)&&!/[#*,?\[\]{}]/.test(v);}
+function showCfgErr(code){
+let box=document.getElementById('cfgerr');
+let key=T['err_'+code]?'err_'+code:'err_default';
+box.textContent=t(key);box.style.display='block';toast(t(key));
+let map={oscIp:['oscIp'],oscPort:['oscPort'],oscAddr:['goAddr','panAddr'],key:['gokey','pankey'],mode:['mode','out'],region:['region','chan'],chan:['chan'],wifi:['ssid','wpass']};
+for(let id of(map[code]||[])){let el=document.getElementById(id);if(el)el.style.outline='2px solid #e5484d';}}
+async function saveCfg(){
+let box=document.getElementById('cfgerr');box.style.display='none';
+for(let id of['oscIp','oscPort','goAddr','panAddr','gokey','pankey','mode','out','region','chan'])document.getElementById(id).style.outline='';
+let ip=document.getElementById('oscIp').value.trim();
+let port=document.getElementById('oscPort').value.trim();
+let ga=document.getElementById('goAddr').value.trim(),pa=document.getElementById('panAddr').value.trim();
+if(!validIPv4Js(ip)){showCfgErr('oscIp');return;}
+if(!/^\d{1,5}$/.test(port)||parseInt(port,10)<1||parseInt(port,10)>65535){showCfgErr('oscPort');return;}
+if(!validOscAddrJs(ga)||!validOscAddrJs(pa)){showCfgErr('oscAddr');return;}
+document.getElementById('oscIp').value=ip;document.getElementById('oscPort').value=port;
+document.getElementById('goAddr').value=ga;document.getElementById('panAddr').value=pa;
+let f=new FormData();
 for(let i of['mode','out','region','gokey','pankey','oscIp','oscPort','goAddr','panAddr'])
 f.append(i,document.getElementById(i).value);
 f.append('chan',document.getElementById('chan').value);
 let ns=document.getElementById('ssid').value,np=document.getElementById('wpass').value;
 if(ns!=cfg.ssid||np){f.append('ssid',ns);f.append('wpass',np);}
-let r=await(await fetch('/api/config',{method:'POST',body:f})).json();
-toast(r.reboot?t('mSaved'):t('mSavedOnly'));}
+try{
+let resp=await fetch('/api/config',{method:'POST',body:f});
+let r=await resp.json();
+if(!resp.ok||r.err){showCfgErr(r.err||'default');return;}
+document.getElementById('wpass').value='';
+toast(r.reboot?t('mSaved'):t('mSavedOnly'));
+}catch(e){showCfgErr('net');}}
 async function spec(){specOn=!specOn;
 document.getElementById('sw').textContent=specOn?t('bStopSweep'):t('bStartSweep');
 await fetch('/api/spectrum?on='+(specOn?1:0),{method:'POST'});
@@ -372,10 +428,25 @@ let el=document.getElementById('qactive');
 if(r.err||!r.data){el.textContent='—';return;}
 el.innerHTML=r.data.map(c=>'<div class="cue"><span class="num">'+(c.number||'')+'</span><span class="nm">'+(c.listName||c.name||'')+'</span><span>'+(c.type||'')+'</span></div>').join('')||'—';}catch(e){}}
 setInterval(()=>{if(document.getElementById('p4').style.display!='none')qactive();},2500);
+let otaUploading=false;
 async function ota(){let f=document.getElementById('fw').files[0];if(!f)return toast(t('mChooseBin'));
+if(otaUploading)return;otaUploading=true;
+let btn=document.getElementById('otaBtn');btn.disabled=true;
 document.getElementById('otamsg').textContent=t('mUploading');
 let d=new FormData();d.append('fw',f);
-let r=await fetch('/update',{method:'POST',body:d});
-document.getElementById('otamsg').textContent=r.ok?t('mDoneRebootShort'):t('mErrorShort');}
+try{let r=await fetch('/update',{method:'POST',body:d});
+let txt=(await r.text()).trim();
+if(r.ok&&txt=='OK'){document.getElementById('otamsg').textContent=t('mDoneRebootShort');}
+else{document.getElementById('otamsg').textContent=t('mErrorShort')+': '+txt;}}
+catch(e){document.getElementById('otamsg').textContent=t('mLostConnCheck');}
+btn.disabled=false;otaUploading=false;}
+async function factoryResetWeb(){
+if(!confirm(t('mFactoryConfirm')))return;
+let m=document.getElementById('otamsg');m.textContent=t('mResetting');
+try{let r=await fetch('/api/factory-reset',{method:'POST'});
+let j=await r.json().catch(()=>({}));
+if(r.ok&&j.ok)m.textContent=t('mRebootingDev');
+else m.textContent=t('mErrorShort')+': '+(j.err||r.status);}
+catch(e){m.textContent=t('mRebootingDev');}}
 loadCfg();poll();setInterval(poll,2000);
 </script></body></html>)rawliteral";

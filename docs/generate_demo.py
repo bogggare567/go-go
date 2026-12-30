@@ -1,140 +1,223 @@
 #!/usr/bin/env python3
-"""GO-GO hero animation: real board photo + MacBook mockup + QLab-5-style workspace.
-OLED screens are pixel-exact renders of the firmware draw functions (OSC mode),
-overlaid on the photo's actual OLED glass (measured x340..623, y274..422).
+"""GO-GO hero SVG (OSC / WiFi): clear, unhurried 14s story on a 960x600 canvas.
 
-Usage: python3 docs/generate_demo.py  (run from the repo root)
-Needs: img/heltec.png, img/macbook.png; glcdfont.c from Adafruit-GFX is
-auto-downloaded on first run. The macbook image is downscaled via sips (macOS).
-QLab look reference: img/qlab.png, https://qlab.app/docs/v5/
+Shows the real v16.20 firmware screens and settings:
+  - drawGoScreen(): top ru("OSC ОК"), filled GO box, soundkorb.ru (ui_screens.cpp:299-351, top at 309)
+  - drawGoSent(): outline GO + "SENT OSC" on performGO (ui_screens.cpp:353-378, modes.cpp:316-333)
+  - drawPanicSent(): "PANIC" + "SENT OSC" on 1.4s hold (ui_screens.cpp:380-405, config.h:166, modes.cpp:337-363)
+  - drawHoldProgress(): bottom bar while button is held (ui_screens.cpp:349, 661-667)
+  - OSC defaults: address "/go", panic "/panic", port 53000 (settings.cpp:23-25).
 
-Shares its OLED renderer / photo embedding / QLab window mockup with
-docs/generate_scenario_demos.py via docs/demo_lib.py — see that module if
-you're adding a new scenario animation rather than touching this hero one.
+Every OLED layer is a mutually exclusive CSS step-end partition of [0, D) at
+identical boundary percentages, so there is never a moment where all layers are
+transparent and never two screens exposed together — including 100% -> 0% wrap.
+
+Usage: python3 docs/generate_demo.py  (writes only img/gogo-demo.svg)
 """
 
-from demo_lib import (REPO, FB, layer, qlab_window, b64_file,
-                       cached_macbook, cached_brand_font)
+import os
+from demo_lib import (
+    REPO, CARD_BG, SANS_FONT, StyleBuilder, screen_go, screen_go_sent, screen_panic_sent,
+    board_geometry, board_svg, press_ring_svg, press_ring_cls, flight_cls, packet_svg,
+    laptop_frame, qlab_simple, step_pills, arrow_line, excl_texts, esc, attr,
+)
 
-def chrome_osc(fb):
-    # drawPowerIcon(2,2), battery ~75%
-    fb.draw_rect(2, 2, 10, 5); fb.fill_rect(12, 3, 2, 3); fb.fill_rect(3, 3, 6, 3)
-    # drawWiFiIndicator(106,0), RSSI >= -40 -> 4 filled bars
-    for i in range(4):
-        h = 2 + i * 2
-        fb.fill_rect(106 + i * 4, 8 - h, 3, h)
+DUR_MS = 14000
 
-boot = FB(fill=1); boot.text(10, 24, "soundkorb", 2, 0)
 
-go = FB(); chrome_osc(go)
-go.centered("OSC OK", 2, 1)
-go.fill_rect(34, 14, 60, 32, 1); go.text(46, 18, "GO", 3, 0)
-go.centered("soundkorb.ru", 54, 1)
+def build_hero():
+    sb = StyleBuilder(DUR_MS)
 
-gosent = FB(); chrome_osc(gosent)
-gosent.draw_rect(34, 12, 60, 28, 1); gosent.text(46, 14, "GO", 3, 1)
-gosent.centered("SENT OSC", 50, 1)
+    # Shared boundary sets (all partition [0, 14000) cleanly).
+    iv_go = [(0, 2700), (5600, 9000), (12000, DUR_MS)]
+    iv_gosent = [(2700, 5600)]
+    iv_panicsent = [(9000, 12000)]
 
-panic = FB(); chrome_osc(panic)
-panic.text(19, 12, "PANIC", 3, 1)
-panic.centered("SENT OSC", 48, 1)
+    oled_svg = sb.exclusive(
+        "hero-oled",
+        [
+            (f'<path d="{screen_go("OSC ОК", "wifi", True)}" fill="#e6f3ff"/>', iv_go,
+             "Рабочий экран OLED: OSC ОК и кнопка GO"),
+            (f'<path d="{screen_go_sent("SENT OSC", "wifi", True)}" fill="#e6f3ff"/>', iv_gosent,
+             "Подтверждение GO на OLED: SENT OSC"),
+            (f'<path d="{screen_panic_sent("SENT OSC", "wifi", True)}" fill="#e6f3ff"/>', iv_panicsent,
+             "Экран PANIC на OLED: PANIC и SENT OSC"),
+        ],
+        oled=True,
+    )
 
-paths = {k: fb.runs_path() for k, fb in
-         {"boot": boot, "go": go, "gosent": gosent, "panic": panic}.items()}
+    # Real 1.4s hold (config.h PANIC_HOLD_MS = 1400) at 7.6s -> 9.0s.
+    hold_vis_cls = sb.opacity_windows([(7600, 9000)])
+    hold_scale_cls = sb.motion(
+        [(0, "transform:scaleX(0)"), (7600, "transform:scaleX(0)"),
+         (9000, "transform:scaleX(1)"), (DUR_MS, "transform:scaleX(0)")],
+        timing="linear", extra_css="transform-origin:0px 0px; transform-box:view-box;",
+    )
 
-b64_board = b64_file(f"{REPO}/img/heltec.png")
-b64_mac = b64_file(cached_macbook())
-b64_font = b64_file(cached_brand_font())
+    # Button cap motion: GO click at 2.7s, PANIC hold 7.6s -> release 9.3s (fires while held).
+    cap_cls = sb.motion(
+        [
+            (0, "transform:translateY(0px)"),
+            (2600, "transform:translateY(0px)"),
+            (2700, "transform:translateY(5px)"),
+            (2900, "transform:translateY(5px)"),
+            (3020, "transform:translateY(0px)"),
+            (7600, "transform:translateY(0px)"),
+            (7720, "transform:translateY(5px)"),
+            (9200, "transform:translateY(5px)"),
+            (9340, "transform:translateY(0px)"),
+            (DUR_MS, "transform:translateY(0px)"),
+        ],
+        timing="linear", extra_css="transform-box:view-box;",
+    )
 
-DUR = "12s"
+    geo = board_geometry(32, 140, 280)
+    bx, by = geo["btn_center"]
+    ring_go_cls = press_ring_cls(sb, [(2620, 3120)], bx, by)
+    ring_panic_cls = press_ring_cls(sb, [(7600, 9200)], bx, by)
+    led_cls = sb.opacity_windows([(2700, 2920), (9000, 9220)])
 
-svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 800" font-family="Menlo, Consolas, monospace">
+    board = board_svg(
+        32, 140, 280, oled_svg, cap_cls=cap_cls, led_cls=led_cls,
+        holdbar_vis_cls=hold_vis_cls, holdbar_scale_cls=hold_scale_cls,
+    )
+
+    # Packet flights along the WiFi/OSC lane at y=236 (from board to laptop lid at x=520).
+    pkt_go_cls = flight_cls(sb, 2850, 3850, 332, 236, 508, 236, fade_ms=100)
+    pkt_panic_cls = flight_cls(sb, 9100, 9900, 332, 236, 508, 236, fade_ms=100)
+    pkts = (
+        packet_svg(pkt_go_cls, "#2fbf5b", aria="OSC-пакет /go летит в ноутбук", nonoverlap="hero-air")
+        + packet_svg(pkt_panic_cls, "#f05a5a", aria="OSC-пакет /panic летит в ноутбук", nonoverlap="hero-air")
+    )
+
+    # Lane address badge: exact firmware defaults (settings.cpp:23-25).
+    addr_badge = excl_texts(
+        sb, "hero-osc-addr",
+        [
+            ("OSC :53000", [(0, 2700), (5600, 9000), (12000, DUR_MS)], "#cbd9ee"),
+            ("/go", [(2700, 5600)], "#7ee2a0"),
+            ("/panic", [(9000, 12000)], "#ff9d8f"),
+        ],
+        x=418, y=298, size=21, weight=700,
+    )
+
+    # QLab window state (same hl class on rect + triangle moves them together).
+    hl_standby_cls = sb.opacity_windows([(0, 3850), (12000, DUR_MS)])
+    hl_play_cls = sb.opacity_windows([(3850, 9900)])
+    hl_stop_cls = sb.opacity_windows([(9900, 12000)])
+    go_flash_cls = sb.opacity_windows([(2700, 2960)])
+
+    def hero_top_right(tx, by_, tw, bh):
+        pad_txt = 38
+        rows = [
+            ("Готов к запуску", [(0, 3850), (12000, DUR_MS)], "#9fb0c8", "#e8eef7"),
+            ("Звук играет", [(3850, 9900)], "#2fbf5b", "#7ee2a0"),
+            ("Звук остановлен", [(9900, 12000)], "#e5484d", "#ff9d8f"),
+        ]
+        items = []
+        for label, ivs, dot_c, txt_c in rows:
+            inner = (
+                f'<rect x="{tx}" y="{by_}" width="{tw}" height="{bh}" rx="8" fill="#262d38"/>'
+                f'<circle cx="{tx + 20}" cy="{by_ + bh / 2}" r="6" fill="{dot_c}"/>'
+                f'<text x="{tx + pad_txt}" y="{by_ + bh / 2 + 7}" font-size="21" font-weight="700" fill="{txt_c}">{esc(label)}</text>'
+            )
+            items.append((inner, ivs, label))
+        return sb.exclusive("hero-qlab-state", items)
+
+    def hero_bottom_status(bx0, by0, bw0, bh0):
+        return (f'<text x="{bx0 + bw0 / 2}" y="{by0 + 22}" text-anchor="middle" font-size="18" '
+                f'fill="#b4c2d8">OSC через WiFi · порт 53000</text>')
+
+    l_start, l_end, (sx, sy, sw, sh) = laptop_frame(520, 100, 416, 322, pad=14, aria="Ноутбук с окном QLab")
+    qlab = qlab_simple(
+        sx, sy, sw, sh,
+        hl_classes={"standby": hl_standby_cls, "play": hl_play_cls, "stop": hl_stop_cls},
+        go_flash_cls=go_flash_cls, top_right_svg=hero_top_right, bottom_svg=hero_bottom_status,
+        row_font=19,
+    )
+    laptop = l_start + qlab + l_end
+
+    # Mirrored readable OLED status under the board (same partition as hero-oled).
+    oled_mirror = excl_texts(
+        sb, "hero-oled-mirror",
+        [
+            ("Экран: OSC ОК", iv_go, "#d8f3ff"),
+            ("Экран: SENT OSC", iv_gosent, "#7ee2a0"),
+            ("Экран: PANIC · SENT OSC", iv_panicsent, "#ff9d8f"),
+        ],
+        x=172, y=415, size=19, weight=700,
+    )
+
+    # Caption strip above step pills: adjacent intervals, seamless across wrap.
+    captions = excl_texts(
+        sb, "hero-caption",
+        [
+            ("1 клик = GO · удержать 1.4 с = PANIC · 3 клика = меню",
+             [(0, 2700), (12000, DUR_MS)], "#dce8f8"),
+            ("1. Пульт отправил OSC /go на порт 53000", [(2700, 5600)], "#7ee2a0"),
+            ("Теперь PANIC: нужно удержать кнопку, а не кликнуть", [(5600, 7600)], "#dce8f8"),
+            ("Держим кнопку 1.4 с — снизу OLED бежит полоса", [(7600, 9000)], "#ffd08a"),
+            ("PANIC отправлен: /panic останавливает звук в QLab", [(9000, 12000)], "#ff9d8f"),
+        ],
+        x=480, y=469, size=20, weight=700,
+    )
+
+    pills = step_pills(
+        sb,
+        [
+            ("1. Нажал GO", "GO — 1 клик", [(2700, 5600)], "blue"),
+            ("2. Команда по WiFi", "OSC /go · UDP 53000", [(2850, 5600)], "cyan"),
+            ("3. QLab запускает звук", "кью играет до PANIC", [(3850, 9000)], "green"),
+        ],
+        y=486, h=90,
+    )
+
+    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="960" height="600" viewBox="0 0 960 600" role="img" aria-labelledby="hero-svg-title hero-svg-desc" font-family="{SANS_FONT}">
+<title id="hero-svg-title">GO-GO в режиме OSC / WiFi: один клик — GO, удержание 1.4 с — PANIC</title>
+<desc id="hero-svg-desc">Пульт Heltec GO-GO отправляет OSC-команды /go и /panic на UDP-порт 53000 в QLab на ноутбуке. Экран OLED соответствует прошивке v16.20. Анимация зациклена без чёрных кадров.</desc>
 <style>
-@font-face {{
-  font-family: 'Unbounded';
-  src: url(data:font/woff2;base64,{b64_font}) format('woff2');
-  font-weight: 200 900;
-}}
-.scr {{ opacity: 0; }}
-@keyframes k-boot   {{ 0%,10% {{opacity:1}} 12%,100% {{opacity:0}} }}
-@keyframes k-go     {{ 0%,11% {{opacity:0}} 13%,32% {{opacity:1}} 34%,46% {{opacity:0}} 48%,60% {{opacity:1}} 62%,86% {{opacity:0}} 88%,100% {{opacity:1}} }}
-@keyframes k-gosent {{ 0%,33% {{opacity:0}} 35%,46% {{opacity:1}} 48%,100% {{opacity:0}} }}
-@keyframes k-panic  {{ 0%,61% {{opacity:0}} 63%,86% {{opacity:1}} 88%,100% {{opacity:0}} }}
-.scr-boot   {{ animation: k-boot   {DUR} step-end infinite; }}
-.scr-go     {{ animation: k-go     {DUR} step-end infinite; }}
-.scr-gosent {{ animation: k-gosent {DUR} step-end infinite; }}
-.scr-panic  {{ animation: k-panic  {DUR} step-end infinite; }}
-
-@keyframes k-led {{ 0%,33% {{opacity:0}} 34%,37% {{opacity:1}} 38%,61% {{opacity:0}} 62%,72% {{opacity:1}} 73%,100% {{opacity:0}} }}
-.led {{ animation: k-led {DUR} linear infinite; }}
-
-@keyframes k-press {{ 0%,32% {{opacity:0; transform:scale(.5)}} 33% {{opacity:.95}} 37% {{opacity:0; transform:scale(1.6)}} 38%,59% {{opacity:0; transform:scale(.5)}} 60% {{opacity:.95}} 61% {{opacity:.95; transform:scale(1.2)}} 66% {{opacity:0; transform:scale(1.7)}} 67%,100% {{opacity:0; transform:scale(.5)}} }}
-.press {{ animation: k-press {DUR} ease-out infinite; transform-origin: 106px 470px; transform-box: view-box; }}
-
-/* Волны «летят» от антенны платы к Маку: сдвиг вправо + затухание.
-   Три дуги с задержками читаются как движение сигнала, а не пульс на месте. */
-@keyframes k-wave {{ 0%,33% {{opacity:0; transform:translateX(0)}} 34.5% {{opacity:.9}} 42% {{opacity:0; transform:translateX(110px)}} 43%,61% {{opacity:0; transform:translateX(0)}} 62.5% {{opacity:.9}} 70% {{opacity:0; transform:translateX(110px)}} 71%,100% {{opacity:0; transform:translateX(0)}} }}
-.wave {{ animation: k-wave {DUR} ease-out infinite; transform-box: view-box; }}
-.wave2 {{ animation-delay: .22s; }}
-.wave3 {{ animation-delay: .44s; }}
-
-/* QLab window: standby moves 1 -> 2 on GO, back at loop end */
-@keyframes k-qsel1 {{ 0%,34% {{opacity:1}} 35%,97% {{opacity:0}} 98%,100% {{opacity:1}} }}
-@keyframes k-qsel2 {{ 0%,34% {{opacity:0}} 35%,97% {{opacity:1}} 98%,100% {{opacity:0}} }}
-.q-sel1, .q-ph1, .q-std1 {{ animation: k-qsel1 {DUR} step-end infinite; }}
-.q-sel2, .q-ph2, .q-std2 {{ opacity:0; animation: k-qsel2 {DUR} step-end infinite; }}
-.q-rowtx text {{ fill: currentColor; }}
-.q-rowtx .q-ic path {{ fill: currentColor; stroke: currentColor; }}
-.q-rowtx circle {{ stroke: currentColor; fill: none; }}
-.q-rowtx circle + circle {{ fill: currentColor; stroke: none; }}
-@keyframes k-rowtx0 {{ 0%,34% {{color:#141414}} 35%,97% {{color:#e4e4e6}} 98%,100% {{color:#141414}} }}
-@keyframes k-rowtx1 {{ 0%,34% {{color:#e4e4e6}} 35%,97% {{color:#141414}} 98%,100% {{color:#e4e4e6}} }}
-.q-rowtx0 {{ animation: k-rowtx0 {DUR} step-end infinite; }}
-.q-rowtx1 {{ animation: k-rowtx1 {DUR} step-end infinite; }}
-
-.q-goflash {{ opacity:0; animation: k-qgoflash {DUR} linear infinite; }}
-@keyframes k-qgoflash {{ 0%,32% {{opacity:0}} 33.5%,36% {{opacity:.85}} 40%,100% {{opacity:0}} }}
-.q-panicflash {{ opacity:0; animation: k-qpanicflash {DUR} linear infinite; }}
-@keyframes k-qpanicflash {{ 0%,60% {{opacity:0}} 62%,66% {{opacity:.85}} 71%,100% {{opacity:0}} }}
-.q-playtint {{ opacity:0; animation: k-qplaytint {DUR} step-end infinite; }}
-@keyframes k-qplaytint {{ 0%,34% {{opacity:0}} 35%,62% {{opacity:.16}} 63%,100% {{opacity:0}} }}
-.q-playbar {{ animation: k-qplaybar {DUR} linear infinite; }}
-@keyframes k-qplaybar {{ 0%,35% {{width:0}} 62% {{width:640px}} 63%,100% {{width:0}} }}
-.q-panicrow {{ opacity:0; animation: k-qpanicrow {DUR} linear infinite; }}
-@keyframes k-qpanicrow {{ 0%,61% {{opacity:0}} 63%,66% {{opacity:.4}} 71%,100% {{opacity:0}} }}
+{sb.css()}
 </style>
+<rect width="960" height="600" rx="24" fill="{CARD_BG}"/>
+<text x="28" y="46" font-size="28" font-weight="700" fill="#eef4fc">GO-GO · режим OSC / WiFi</text>
+<text x="28" y="76" font-size="18" fill="#a9b9d0">Пульт и компьютер в одной WiFi-сети: клик шлёт OSC-команду в QLab</text>
 
-<rect width="1600" height="800" rx="24" fill="#101826"/>
-<text x="800" y="58" text-anchor="middle" fill="#e8eef7" font-size="30" font-weight="700" font-family="Unbounded, Menlo, sans-serif">GO-GO &#183; one-button show control</text>
-<text x="800" y="770" text-anchor="middle" fill="#5d6c80" font-size="17" font-weight="400" font-family="Unbounded, Menlo, sans-serif">1 click = GO &#160;&#183;&#160; hold 1.4s = PANIC &#160;&#183;&#160; WiFi&#8209;OSC / BLE keyboard / LoRa</text>
+<rect x="20" y="96" width="304" height="344" rx="18" fill="#152033" stroke="#253650" stroke-width="2"/>
+<text x="172" y="126" text-anchor="middle" font-size="21" font-weight="700" fill="#eef4fc">Пульт GO-GO</text>
+{board}
+{press_ring_svg(ring_go_cls, geo["btn_box"], "#58a6ff")}
+{press_ring_svg(ring_panic_cls, geo["btn_box"], "#f06a5e")}
+<text x="172" y="304" text-anchor="middle" font-size="20" font-weight="700" fill="#7ee2a0">GO — 1 клик</text>
+<text x="172" y="332" text-anchor="middle" font-size="19" font-weight="600" fill="#ffb0a3">PANIC — удержать 1.4 с</text>
+<text x="172" y="358" text-anchor="middle" font-size="18" fill="#a9b9d0">Меню — 3 быстрых клика</text>
+<rect x="32" y="388" width="280" height="38" rx="10" fill="#0b121c" stroke="#263650" stroke-width="1.5"/>
+{oled_mirror}
 
-<!-- MacBook -->
-<image href="data:image/png;base64,{b64_mac}" x="480" y="80" width="1060"/>
-<!-- QLab-5-style workspace on the Mac screen (screen area ~x587..1432, y98..627) -->
-<g transform="translate(628,112)" font-family="Helvetica, Arial, sans-serif">
-  {qlab_window()}
-</g>
+<text x="418" y="166" text-anchor="middle" font-size="22" font-weight="700" fill="#bcd2f5">WiFi · OSC</text>
+<text x="418" y="192" text-anchor="middle" font-size="18" fill="#8fa3c0">прямо по сети</text>
+{arrow_line(326, 236, 518, 236, color="#4f76b3", width=3.5, head=13)}
+{pkts}
+<rect x="334" y="268" width="168" height="44" rx="11" fill="#0d1624" stroke="#2b4166" stroke-width="1.5"/>
+{addr_badge}
+<text x="418" y="342" text-anchor="middle" font-size="18" fill="#9fb0c8">UDP порт 53000</text>
 
-<!-- radio waves: летят от антенны платы (справа) в сторону Мака -->
-<g stroke="#6fd18c" stroke-width="5" fill="none">
-  <path class="wave" d="M560 445 a45 45 0 0 1 0 70"/>
-  <path class="wave wave2" d="M560 435 a62 62 0 0 1 0 90"/>
-  <path class="wave wave3" d="M560 425 a80 80 0 0 1 0 110"/>
-</g>
+{laptop}
 
-<!-- Heltec board (photo space 800x800 scaled 0.78, placed at 0,250) -->
-<g transform="translate(0,250) scale(0.78)">
-  <image href="data:image/png;base64,{b64_board}" width="800" height="800"/>
-  <g transform="translate(341,275) scale(2.20,2.31)">
-    {layer(paths, "boot")}{layer(paths, "go")}{layer(paths, "gosent")}{layer(paths, "panic")}
-  </g>
-  <circle class="led" cx="195" cy="478" r="14" fill="#ffd76a" opacity="0"/>
-  <circle class="led" cx="195" cy="478" r="26" fill="#ffd76a" opacity="0" style="filter:blur(6px)"/>
-</g>
-<circle class="press" cx="106" cy="470" r="34" fill="none" stroke="#7fb4ff" stroke-width="5"/>
+<rect x="24" y="446" width="912" height="32" rx="9" fill="#0d1522"/>
+{captions}
+{pills}
 </svg>
 '''
+    return svg
 
-out = f"{REPO}/img/gogo-demo.svg"
-open(out, "w").write(svg)
-print(f"wrote {out}: {len(svg)/1024:.0f} KB")
+
+def main():
+    svg = build_hero()
+    out = os.path.join(REPO, "img", "gogo-demo.svg")
+    with open(out, "w", encoding="utf-8") as f:
+        f.write(svg)
+    print(f"wrote {out}: {len(svg.encode('utf-8')) / 1024:.1f} KB")
+
+
+if __name__ == "__main__":
+    main()
