@@ -1,0 +1,17 @@
+sha=5554879cf48e68d53ead6f2589b7fb7e62ad48b5
+version=v16.21-rc1
+candidate=true
+runId=52876598293
+arduino-compile.exit=0
+check-animations.exit=0
+sim-sanity.exit=0
+sim-single.exit=0
+test-logic.exit=0
+test-native-compile.exit=0
+test-native.exit=0
+test-oled-layout.exit=0
+test-web-panel.exit=0
+bin LoRa_soundkorb.ino.bin size=1727504 sha256=0266b77fb456e49c27d473ef7c862df44dcc5cb5c2794f4774ce5e346d7439b9
+bin LoRa_soundkorb.ino.bootloader.bin size=19984 sha256=6f232c4aafe7d21239a1c59404723ca2cfdca063ef73501a21126a8cef39f432
+bin LoRa_soundkorb.ino.partitions.bin size=3072 sha256=1d9cca96de0fe07ad7fc0648b9878ddecd9ce565e38b589ad20fea698ed4c80c
+bin boot_app0.bin size=8192 sha256=f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0

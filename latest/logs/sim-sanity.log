@@ -1,0 +1,2 @@
+sim-check summary: button false=0 double=0 missed=7 lora15 del=99.95 burst15 del=100.0 oledDefects=0 sanitizerClean=True
+SIM_CHECK_OK

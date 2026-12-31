@@ -1,0 +1,20 @@
+  ok    bad IP blocked client-side without POST
+  ok    bad IP shows visible cfgerr alert
+  ok    bad port 70000 blocked client-side
+  ok    OSC address without slash blocked client-side
+  ok    empty oscIp blocked client-side (never wipes saved IP)
+  ok    port with trailing letters 12abc blocked client-side
+  ok    server 400 keeps cfgerr visible
+  ok    server 400 does NOT toast "Сохранено"
+  ok    server 400 highlights port input outline
+  ok    server 200 clears cfgerr and shows Saved
+  ok    broken manifest shows check failure, not "up to date"
+  ok    install button stays hidden when manifest check failed
+  ok    genuine newer version shows update banner and button
+  ok    successful install shows reboot message
+  ok    failed manual upload shows error reason and button re-enabled
+  ok    server 400 chan shows channel error and chan outline, never Saved
+  ok    factory reset cancelled in confirm does NOT call /api/factory-reset
+  ok    factory reset confirmed posts once and shows reboot message
+
+OK - all web panel JS checks passed.

@@ -1,0 +1,17 @@
+  ok   parsed CourierCyr7pt8b bitmaps and 162 glyphs
+  ok   util.cpp ru() mapping matches documented c2-byte table
+  ok   drawCenteredText compensates x1/y1 so y is visual top (GFXfont baseline fix)
+  ok   found drawGoScreen body
+  ok   extracted status strings from drawGoScreen
+drawGoScreen status line fit (avail x: 15..102, y: 0..12):
+  ok   'OSC ОК' fits clear of icons and button
+  ok   'OSC ЖДЕМ' fits clear of icons and button
+  ok   'BLE ОК' fits clear of icons and button
+  ok   'BLE ЖДЕМ' fits clear of icons and button
+  ok   'TX ОК' fits clear of icons and button
+  ok   'TX ПОИСК' fits clear of icons and button
+  ok   'RX ЖДЕМ' fits clear of icons and button
+  ok   drawNoConnection Cyrillic status present
+  ok   'НЕТ WIFI' size=2 fully visible above hint line
+
+OK - all OLED layout checks passed.
