@@ -54,6 +54,18 @@ void serviceGatewayAck();
 void cycleFrequency();
 void cycleOutput();
 
+// Service range tester (LoRa remote initiates; gateway only replies to PKT_RANGE_TEST).
+enum RangeTestReason : uint8_t {
+  RT_REASON_NONE = 0, RT_REASON_START = 1, RT_REASON_DONE = 2, RT_REASON_USER_STOP = 3,
+  RT_REASON_BUTTON = 4, RT_REASON_TIMEOUT = 5, RT_REASON_MODE = 6, RT_REASON_RESET = 7
+};
+bool rangeTestStart(uint8_t totalProbes);
+void rangeTestStopNow(uint8_t reason);
+bool rangeTestIsActive();
+void serviceRangeTest();
+bool rangeTestTimeoutExpired(uint32_t nowMs, uint32_t sessionStartMs, uint32_t lastProgressMs);
+void rangeTestFormatStatusJson(char* out, size_t cap);
+
 bool loraPeerFound();
 String peerTargetString();
 int discoveredPeerCount();

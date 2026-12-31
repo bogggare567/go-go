@@ -118,6 +118,12 @@ struct SimBoardApi {
   void (*setButtonWaveHook)(int (*fn)(uint32_t nowMs, void* tag), void* tag);
   long (*getLiveStringCount)(void);
   long long (*getLiveStringBytes)(void);
+  int (*rangeTestStartSim)(int count);
+  void (*rangeTestStopSim)(void);
+  int (*rangeTestActiveSim)(void);
+  void (*rangeTestStatusJsonSim)(char* out, int cap);
+  void (*setSimRssiSnr)(float rssi, float snr);
+  int (*rangeTestTimeoutExpiredSim)(uint32_t nowMs, uint32_t sessionStartMs, uint32_t lastProgressMs);
 };
 
 typedef SimBoardApi* (*SimGetApiFn)(void);

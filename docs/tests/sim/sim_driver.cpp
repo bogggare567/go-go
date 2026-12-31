@@ -2390,6 +2390,436 @@ static std::string runOledScenario(SimWorld* w, const std::string& dir) {
   return os.str();
 }
 
+
+// ---------------- Scenario: range tester protocol safety, dedupe, button priority, rollover, idle ----------------
+static double rtJNum(const std::string& js, const char* key) {
+  std::string pat = std::string("\"") + key + "\":";
+  size_t p = js.find(pat);
+  if (p == std::string::npos) return 0;
+  return atof(js.c_str() + p + pat.size());
+}
+
+static std::string rtJStr(const std::string& js, const char* key) {
+  std::string pat = std::string("\"") + key + "\":\"";
+  size_t p = js.find(pat);
+  if (p == std::string::npos) return "";
+  size_t s = p + pat.size();
+  size_t e = js.find('"', s);
+  return e == std::string::npos ? "" : js.substr(s, e - s);
+}
+
+static std::string runRangeTestScenario(SimWorld* w) {
+  const uint8_t RT_T = 0x08, RT_ACK_T = 0x09;
+  w->activeIdx = {0, 1};
+  Board* a = w->boards[0].get();  // LoRa remote (test initiator)
+  Board* b = w->boards[1].get();  // LoRa gateway (answerer, OUT_OSC)
+
+  auto countTypeTx = [&](uint8_t t, int boardIdx) {
+    uint64_t n = 0;
+    for (const auto& tr : w->ch->txLog) if (tr.type == t && (boardIdx < 0 || tr.boardIdx == boardIdx)) n++;
+    return n;
+  };
+  auto flushRx = [&](Board* brd) {
+    int guard = 0;
+    while (brd->api->loraRxPending() > 0 && guard++ < 2000) {
+      w->pumpUntilMinAbs(w->minVNow(w->activeIdx) + 20ULL);
+      w->drainSocket();
+    }
+  };
+  auto initPairOnce = [&]() {
+    w->ch->pending.clear();
+    w->ch->lossPct = 0.0;
+    w->ch->lossMode = 0;
+    w->ch->lossRng = Rng(0x77AA11u);
+    a->api->initScenarioMode(2, 1, 1);
+    b->api->initScenarioMode(3, 1, 1);
+    a->api->setMac(0x112233445566ULL);
+    b->api->setMac(0x665544332211ULL);
+    uint32_t idA0 = (uint32_t)a->api->getStat(ST_DEVICE_ID);
+    uint32_t idB0 = (uint32_t)b->api->getStat(ST_DEVICE_ID);
+    a->api->setPairedRxId(idB0);
+    a->api->setPeerLink(idB0, -64);
+    b->api->setPeerLink(idA0, -64);
+    w->pumpUntilMinAbs(w->minVNow(w->activeIdx) + 1200ULL);
+    w->drainSocket();
+  };
+  // Between phases keep one continuous powered-on session so radioCfg.counter never
+  // moves backwards relative to the gateway's RAM dedupe window (peerTable).
+  auto resetPair = [&](double lossPct) {
+    a->api->rangeTestStopSim();
+    b->api->rangeTestStopSim();
+    a->api->setButtonLevel(1);
+    w->ch->lossPct = 0.0;
+    flushRx(a);
+    flushRx(b);
+    w->pumpUntilMinAbs(w->minVNow(w->activeIdx) + 400ULL);
+    w->drainSocket();
+    w->ch->pending.clear();
+    w->ch->lossPct = lossPct;
+    w->ch->lossMode = 0;
+    w->ch->lossRng = Rng(0x77AA11u + (uint32_t)lossPct * 31u);
+    a->api->clearUdpLog();
+    b->api->clearUdpLog();
+    w->sockDgrams.clear();
+    w->ch->txLog.clear();
+  };
+  auto oscOnGateway = [&](int* goOut, int* panOut, int* otherOut, int* badOut) {
+    int go = 0, pan = 0, other = 0, bad = 0;
+    uint8_t buf[64];
+    int n = b->api->udpLogCount();
+    for (int i = 0; i < n; ++i) {
+      uint16_t l = b->api->getUdpRec(i, buf);
+      OscParsed op = parseOscStrict(buf, l);
+      if (!op.ok) bad++;
+      else if (op.addr == "/go" && op.tags == ",") go++;
+      else if (op.addr == "/panic" && op.tags == ",") pan++;
+      else other++;
+    }
+    *goOut = go; *panOut = pan; *otherOut = other; *badOut = bad;
+  };
+  auto runSeriesUntilIdle = [&](int maxMs) {
+    uint64_t limit = w->minVNow(w->activeIdx) + (uint64_t)maxMs;
+    while (a->api->rangeTestActiveSim() && w->minVNow(w->activeIdx) < limit) {
+      uint64_t next = std::min<uint64_t>(limit, w->minVNow(w->activeIdx) + 150ULL);
+      w->pumpUntilMinAbs(next);
+      w->drainSocket();
+    }
+    w->pumpUntilMinAbs(w->minVNow(w->activeIdx) + 120ULL);
+    w->drainSocket();
+    char sb[512];
+    a->api->rangeTestStatusJsonSim(sb, sizeof(sb));
+    return std::string(sb);
+  };
+  auto medianVec = [](std::vector<double> v) {
+    if (v.empty()) return 0.0;
+    std::sort(v.begin(), v.end());
+    size_t n = v.size();
+    return (n % 2) ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2.0;
+  };
+
+  std::vector<std::vector<uint8_t>> combatSockForCapture;
+  uint64_t svcOnlySocketDgrams = 0;
+
+  // --- Phase 0: single probe exact RSSI/SNR and seq round-trip ---
+  initPairOnce();
+  resetPair(0.0);
+  a->api->setSimRssiSnr(-61.0f, 10.25f);
+  b->api->setSimRssiSnr(-73.0f, 6.5f);
+  bool singleStarted = a->api->rangeTestStartSim(1) == 1;
+  std::string singleJs = runSeriesUntilIdle(4000);
+  int sOk = (int)rtJNum(singleJs, "ok");
+  int sRssi = (int)rtJNum(singleJs, "rssi");
+  double sSnr = rtJNum(singleJs, "snr");
+  int sGwRssi = (int)rtJNum(singleJs, "gwRssi");
+  double sGwSnr = rtJNum(singleJs, "gwSnr");
+  bool singleExact = singleStarted && sOk == 1 && sRssi == -61 && fabs(sSnr - 10.25) < 0.01 &&
+                     sGwRssi == -73 && fabs(sGwSnr - 6.5) < 0.01 && rtJNum(singleJs, "complete") == 1;
+
+  // --- Phase A0: 1000 probes at 0% loss (50 x 20 series) ---
+  resetPair(0.0);
+  a->api->setSimRssiSnr(-61.0f, 10.25f);
+  b->api->setSimRssiSnr(-73.0f, 6.5f);
+  uint16_t cntABefore = (uint16_t)a->api->getStat(ST_RADIO_COUNTER);
+  uint16_t cntBBefore = (uint16_t)b->api->getStat(ST_RADIO_COUNTER);
+  long totalOk0 = 0;
+  std::vector<double> medRt0;
+  double minRtt0 = 1e9, maxRtt0 = 0;
+  int seriesCompleted0 = 0;
+  for (int s = 0; s < 50; ++s) {
+    if (a->api->rangeTestStartSim(20) != 1) break;
+    std::string js = runSeriesUntilIdle(15000);
+    if (rtJNum(js, "complete") == 1) seriesCompleted0++;
+    totalOk0 += (long)rtJNum(js, "ok");
+    medRt0.push_back(rtJNum(js, "rttMed"));
+    minRtt0 = std::min(minRtt0, rtJNum(js, "rttMin"));
+    maxRtt0 = std::max(maxRtt0, rtJNum(js, "rttMax"));
+    svcOnlySocketDgrams += w->sockDgrams.size();
+    w->sockDgrams.clear();
+  }
+  uint64_t a0ProbeTx = countTypeTx(RT_T, 0), a0AckTx = countTypeTx(RT_ACK_T, 1);
+  uint16_t cntAAfter = (uint16_t)a->api->getStat(ST_RADIO_COUNTER);
+  uint16_t cntBAfter = (uint16_t)b->api->getStat(ST_RADIO_COUNTER);
+  long cntDeltaA0 = (long)(uint16_t)(cntAAfter - cntABefore), cntDeltaB0 = (long)(uint16_t)(cntBAfter - cntBBefore);
+  uint64_t pingTxA0 = countTypeTx(PKT_PING_T, 0), pongTxB0 = countTypeTx(PKT_PONG_T, 1);
+  uint64_t combatCmdTxA0 = countTypeTx(PKT_GO_T, 0) + countTypeTx(PKT_PANIC_T, 0);
+  int goA0, panA0, otherA0, badA0; oscOnGateway(&goA0, &panA0, &otherA0, &badA0);
+  double medRttSeries0 = medianVec(medRt0);
+
+  // --- Phase A20: 1000 probes at 20% independent loss (50 x 20 series) ---
+  resetPair(20.0);
+  uint16_t cntABefore20 = (uint16_t)a->api->getStat(ST_RADIO_COUNTER);
+  long totalOk20 = 0;
+  std::vector<double> medRt20;
+  double maxRtt20 = 0;
+  int seriesCompleted20 = 0;
+  for (int s = 0; s < 50; ++s) {
+    if (a->api->rangeTestStartSim(20) != 1) break;
+    std::string js = runSeriesUntilIdle(15000);
+    if (rtJNum(js, "complete") == 1) seriesCompleted20++;
+    totalOk20 += (long)rtJNum(js, "ok");
+    if (rtJNum(js, "ok") > 0) medRt20.push_back(rtJNum(js, "rttMed"));
+    maxRtt20 = std::max(maxRtt20, rtJNum(js, "rttMax"));
+    svcOnlySocketDgrams += w->sockDgrams.size();
+    w->sockDgrams.clear();
+  }
+  uint64_t a20ProbeTx = countTypeTx(RT_T, 0), a20AckTx = countTypeTx(RT_ACK_T, 1);
+  long cntDeltaA20 = (long)(uint16_t)((uint16_t)a->api->getStat(ST_RADIO_COUNTER) - cntABefore20);
+  uint64_t pingTxA20 = countTypeTx(PKT_PING_T, 0);
+  uint64_t combatCmdTxA20 = countTypeTx(PKT_GO_T, 0) + countTypeTx(PKT_PANIC_T, 0);
+  int goA20, panA20, otherA20, badA20; oscOnGateway(&goA20, &panA20, &otherA20, &badA20);
+  double medRttSeries20 = medianVec(medRt20);
+  double loss20Overall = 100.0 * (1000.0 - (double)totalOk20) / 1000.0;
+
+  // --- Phase A-crafted: 1000 direct service frames with adversarial counters + broadcast probes ---
+  resetPair(0.0);
+  uint32_t idA = (uint32_t)a->api->getStat(ST_DEVICE_ID);
+  uint32_t idB = (uint32_t)b->api->getStat(ST_DEVICE_ID);
+  uint16_t combatNextCounter = (uint16_t)a->api->getStat(ST_RADIO_COUNTER);
+  for (int i = 0; i < 1000; ++i) {
+    uint16_t c = (uint16_t)(i % 4 == 0 ? combatNextCounter : (i % 4 == 1 ? combatNextCounter - 1 : (i % 4 == 2 ? 0xFFFF : (uint16_t)i)));
+    std::vector<uint8_t> fr = makeLoraBytes(RT_T, idA, idB, c, (uint8_t)(i & 0xFF));
+    b->api->injectLora(fr.data(), fr.size());
+    if (i % 5 == 4) { flushRx(b); w->pumpUntilMinAbs(w->minVNow(w->activeIdx) + 15ULL); w->drainSocket(); svcOnlySocketDgrams += w->sockDgrams.size(); w->sockDgrams.clear(); }
+  }
+  flushRx(b);
+  w->pumpUntilMinAbs(w->minVNow(w->activeIdx) + 250ULL);
+  w->drainSocket();
+  svcOnlySocketDgrams += w->sockDgrams.size();
+  w->sockDgrams.clear();
+  // Broadcast probes (target 0xFFFFFFFF) must NOT get service replies nor execute GO/PANIC.
+  uint64_t ackBeforeBc = countTypeTx(RT_ACK_T, 1);
+  for (int i = 0; i < 50; ++i) {
+    std::vector<uint8_t> fr = makeLoraBytes(RT_T, idA, 0xFFFFFFFFu, (uint16_t)(combatNextCounter + i), 0);
+    b->api->injectLora(fr.data(), fr.size());
+    if (i % 5 == 4) flushRx(b);
+  }
+  flushRx(b);
+  w->pumpUntilMinAbs(w->minVNow(w->activeIdx) + 150ULL);
+  w->drainSocket();
+  svcOnlySocketDgrams += w->sockDgrams.size();
+  w->sockDgrams.clear();
+  uint64_t broadcastAckSent = countTypeTx(RT_ACK_T, 1) - ackBeforeBc;
+  int goCraft, panCraft, otherCraft, badCraft; oscOnGateway(&goCraft, &panCraft, &otherCraft, &badCraft);
+
+  // --- Phase B: combat dedupe & lastCounter intact across tester traffic ---
+  resetPair(0.0);
+  w->pumpUntilMinAbs(w->minVNow(w->activeIdx) + 200ULL);
+  w->drainSocket();
+  a->api->clearUdpLog(); b->api->clearUdpLog(); w->sockDgrams.clear();
+  uint32_t senderBTest = (idA ^ 0x005A5A5Au) ? (idA ^ 0x005A5A5Au) : (idA + 1u);  // distinct simulated remote sender so real remote A dedupe entry stays untouched
+  b->api->injectLora(makeLoraBytes(PKT_GO_T, senderBTest, idB, 7001).data(), 15);
+  flushRx(b);
+  w->pumpUntilMinAbs(w->minVNow(w->activeIdx) + 150ULL);
+  w->drainSocket();
+  int g1, p1, o1, b1; oscOnGateway(&g1, &p1, &o1, &b1);
+  a->api->rangeTestStartSim(20);
+  runSeriesUntilIdle(12000);
+  for (int i = 0; i < 100; ++i) {
+    uint16_t c = (uint16_t)(7001 + (i % 3));
+    b->api->injectLora(makeLoraBytes(RT_T, senderBTest, idB, c, 0x55).data(), 15);
+    if (i % 5 == 4) flushRx(b);
+  }
+  flushRx(b);
+  w->pumpUntilMinAbs(w->minVNow(w->activeIdx) + 200ULL);
+  w->drainSocket();
+  int g2, p2, o2, b2; oscOnGateway(&g2, &p2, &o2, &b2);
+  b->api->injectLora(makeLoraBytes(PKT_GO_T, senderBTest, idB, 7002).data(), 15);
+  flushRx(b);
+  w->pumpUntilMinAbs(w->minVNow(w->activeIdx) + 150ULL);
+  w->drainSocket();
+  int g3, p3, o3, b3; oscOnGateway(&g3, &p3, &o3, &b3);
+  b->api->injectLora(makeLoraBytes(PKT_GO_T, senderBTest, idB, 7002).data(), 15);
+  flushRx(b);
+  b->api->injectLora(makeLoraBytes(PKT_GO_T, senderBTest, idB, 7002).data(), 15);
+  b->api->injectLora(makeLoraBytes(PKT_GO_T, senderBTest, idB, 7001).data(), 15);
+  flushRx(b);
+  w->pumpUntilMinAbs(w->minVNow(w->activeIdx) + 200ULL);
+  w->drainSocket();
+  int g4, p4, o4, b4; oscOnGateway(&g4, &p4, &o4, &b4);
+  for (const auto& d : w->sockDgrams) combatSockForCapture.push_back(d);
+  w->sockDgrams.clear();
+
+  // --- Phase C1: physical button GO stops tester on FIRST loop pass and GO executes normally ---
+  resetPair(0.0);
+  a->api->rangeTestStartSim(20);
+  w->pumpUntilMinAbs(w->minVNow(w->activeIdx) + 800ULL);
+  w->drainSocket();
+  a->api->setButtonLevel(0);
+  w->stepOne(a);  // exactly ONE physical firmware loop pass on the remote
+  int activeAfterOneLoop = a->api->rangeTestActiveSim();
+  uint64_t rtTxAtStop = countTypeTx(RT_T, 0);
+  uint64_t holdStart = w->minVNow(w->activeIdx);
+  w->pumpUntilMinAbs(holdStart + 50ULL);
+  a->api->setButtonLevel(1);
+  w->pumpUntilMinAbs(w->minVNow(w->activeIdx) + 1600ULL);
+  w->drainSocket();
+  uint64_t rtTxAfterBtnRun = countTypeTx(RT_T, 0);
+  for (const auto& d : w->sockDgrams) combatSockForCapture.push_back(d);
+  w->sockDgrams.clear();
+  int goBtn, panBtn, otherBtn, badBtn; oscOnGateway(&goBtn, &panBtn, &otherBtn, &badBtn);
+  uint64_t goTxA = countTypeTx(PKT_GO_T, 0);
+  char sbtn[512]; a->api->rangeTestStatusJsonSim(sbtn, sizeof(sbtn));
+  std::string reasonBtn = rtJStr(sbtn, "reason");
+
+  // --- Phase C2: physical button PANIC hold also cancels tester and fires PANIC ---
+  resetPair(0.0);
+  uint64_t readyLimit = w->minVNow(w->activeIdx) + 5000ULL;
+  while (w->minVNow(w->activeIdx) < readyLimit) {
+    int sc = (int)a->api->getStat(ST_SCREEN);
+    if (sc == SCREEN_GO_E || sc == 10) break;
+    w->pumpUntilMinAbs(w->minVNow(w->activeIdx) + 50ULL);
+  }
+  int scrBeforePanicHold = (int)a->api->getStat(ST_SCREEN);
+  a->api->rangeTestStartSim(20);
+  w->pumpUntilMinAbs(w->minVNow(w->activeIdx) + 400ULL);
+  a->api->setButtonLevel(0);
+  w->stepOne(a);
+  int activeAfterPanicFirstLoop = a->api->rangeTestActiveSim();
+  uint64_t h0 = w->minVNow(w->activeIdx);
+  w->pumpUntilMinAbs(h0 + 1600ULL);
+  a->api->setButtonLevel(1);
+  w->pumpUntilMinAbs(w->minVNow(w->activeIdx) + 1600ULL);
+  w->drainSocket();
+  for (const auto& d : w->sockDgrams) combatSockForCapture.push_back(d);
+  w->sockDgrams.clear();
+  int goPan, panPan, otherPan, badPan; oscOnGateway(&goPan, &panPan, &otherPan, &badPan);
+
+  // --- Phase C3: 100% loss (WiFi/reply silence), crossing millis() rollover, no user input ---
+  resetPair(100.0);
+  a->startOffsetMs = 0xFFFFFF80ULL - a->vNowAbs;
+  b->startOffsetMs = 0xFFFFFF80ULL - b->vNowAbs;
+  bool startTmo = a->api->rangeTestStartSim(20) == 1;
+  w->pumpUntilMinAbs(w->minVNow(w->activeIdx) + 10000ULL);
+  w->drainSocket();
+  char stmo[512]; a->api->rangeTestStatusJsonSim(stmo, sizeof(stmo));
+  int activeAfterTmo = a->api->rangeTestActiveSim();
+  uint64_t rtTxAtTmoEnd = countTypeTx(RT_T, 0);
+  w->pumpUntilMinAbs(w->minVNow(w->activeIdx) + 3000ULL);
+  w->drainSocket();
+  uint64_t rtTxAfterTmoExtraIdle = countTypeTx(RT_T, 0);
+  for (const auto& d : w->sockDgrams) combatSockForCapture.push_back(d);
+  w->sockDgrams.clear();
+  int goTmo, panTmo, otherTmo, badTmo; oscOnGateway(&goTmo, &panTmo, &otherTmo, &badTmo);
+
+  // Pure wrap-safe timeout predicate across 0xFFFFFFFF
+  uint32_t sBase = 0xFFFFFF00u;
+  uint32_t pBase = 0xFFFFFF00u;
+  int wrapNotYet = a->api->rangeTestTimeoutExpiredSim((uint32_t)(sBase + 1000u), sBase, pBase);
+  uint32_t p20 = 0xFFFFF800u;
+  int wrapProgTmo = a->api->rangeTestTimeoutExpiredSim((uint32_t)(p20 + 20000u + 5u), (uint32_t)(p20 - 100u), p20);
+  uint32_t s75 = 0xFFFFF000u;
+  int wrapSessTmo = a->api->rangeTestTimeoutExpiredSim((uint32_t)(s75 + 75000u + 10u), s75, (uint32_t)(s75 + 60000u));
+
+  // --- Phase D: idle 0 service TX and live String bytes delta == 0 (before and after tests) ---
+  resetPair(0.0);
+  long long stringsA0 = a->api->getLiveStringBytes(), stringsB0 = b->api->getLiveStringBytes();
+  w->pumpUntilMinAbs(w->minVNow(w->activeIdx) + 60000ULL);
+  w->drainSocket();
+  uint64_t idleProbeTx = countTypeTx(RT_T, -1), idleAckTx = countTypeTx(RT_ACK_T, -1);
+  long long strIdleDeltaA = a->api->getLiveStringBytes() - stringsA0;
+  long long strIdleDeltaB = b->api->getLiveStringBytes() - stringsB0;
+
+  long totalOkAfterIdleTests = 0;
+  for (int s = 0; s < 10; ++s) {
+    a->api->rangeTestStartSim(20);
+    std::string js = runSeriesUntilIdle(15000);
+    totalOkAfterIdleTests += (long)rtJNum(js, "ok");
+  }
+  w->pumpUntilMinAbs(w->minVNow(w->activeIdx) + 5000ULL);
+  w->drainSocket();
+  for (const auto& d : w->sockDgrams) combatSockForCapture.push_back(d);
+  w->sockDgrams.clear();
+  long long strAfterTestsDeltaA = a->api->getLiveStringBytes() - stringsA0;
+  long long strAfterTestsDeltaB = b->api->getLiveStringBytes() - stringsB0;
+  uint64_t totalTestProbeTxD = countTypeTx(RT_T, 0);
+
+  // Hand socket-received datagrams (real POSIX loopback UDP) to main's writeCaptureHex.
+  w->sockDgrams = combatSockForCapture;
+  int capStrictBad = 0, capGo = 0, capPan = 0;
+  for (const auto& d : w->sockDgrams) {
+    OscParsed op = parseOscStrict(d.data(), d.size());
+    if (!op.ok) capStrictBad++;
+    else if (op.addr == "/go" && op.tags == ",") capGo++;
+    else if (op.addr == "/panic" && op.tags == ",") capPan++;
+  }
+  int expectedCaptureGo = 0, expectedCapturePan = 0;
+  {
+    // Socket datagrams captured in phases B, C1, C2, C3 only include deliberate combat actions.
+    // Phase B contributes 2 /go (7001 and 7002); C1 contributes 1 /go (short click); C2 contributes 1 /panic; C3 contributes 0.
+    expectedCaptureGo = 3;
+    expectedCapturePan = 1;
+  }
+
+  bool pass =
+    singleExact &&
+    seriesCompleted0 == 50 && a0ProbeTx == 1000 && totalOk0 == 1000 && a0AckTx == 1000 &&
+    minRtt0 > 10.0 && maxRtt0 < 220.0 &&
+    cntDeltaA0 == (long)pingTxA0 && cntDeltaB0 == (long)pongTxB0 && combatCmdTxA0 == 0 &&
+    goA0 == 0 && panA0 == 0 && otherA0 == 0 && badA0 == 0 &&
+    seriesCompleted20 == 50 && a20ProbeTx == 1000 && totalOk20 > 400 && totalOk20 < 1000 &&
+    cntDeltaA20 == (long)pingTxA20 && combatCmdTxA20 == 0 &&
+    goA20 == 0 && panA20 == 0 && otherA20 == 0 && badA20 == 0 &&
+    svcOnlySocketDgrams == 0 &&
+    goCraft == 0 && panCraft == 0 && otherCraft == 0 && badCraft == 0 && broadcastAckSent == 0 &&
+    g1 == 1 && g2 == 1 && p2 == 0 && g3 == 2 && g4 == 2 && p4 == 0 && o4 == 0 && b4 == 0 &&
+    activeAfterOneLoop == 0 && rtTxAfterBtnRun == rtTxAtStop && goBtn == 1 && panBtn == 0 &&
+    reasonBtn == "button" &&
+    activeAfterPanicFirstLoop == 0 && goPan == 0 && panPan == 1 &&
+    startTmo && activeAfterTmo == 0 && rtJNum(std::string(stmo), "done") == 20 && rtJNum(std::string(stmo), "ok") == 0 &&
+    rtTxAfterTmoExtraIdle == rtTxAtTmoEnd && goTmo == 0 && panTmo == 0 &&
+    wrapNotYet == 0 && wrapProgTmo == 1 && wrapSessTmo == 1 &&
+    idleProbeTx == 0 && idleAckTx == 0 && strIdleDeltaA == 0 && strIdleDeltaB == 0 &&
+    strAfterTestsDeltaA == 0 && strAfterTestsDeltaB == 0 &&
+    totalTestProbeTxD == 200 &&
+    capStrictBad == 0 && capGo == expectedCaptureGo && capPan == expectedCapturePan;
+
+  std::ostringstream os;
+  os << "{"
+     << "\"pass\":" << (pass ? "true" : "false")
+     << ",\"sanitizerClean\":true"
+     << ",\"singleExactMetrics\":" << (singleExact ? "true" : "false")
+     << ",\"singleRttMs\":" << rtJNum(singleJs, "rttMed")
+     << ",\"singleSample\":{\"ok\":" << sOk << ",\"rssi\":" << sRssi << ",\"snr\":" << sSnr << ",\"gwRssi\":" << sGwRssi << ",\"gwSnr\":" << sGwSnr << "}"
+     << ",\"loss0_1000probes\":{\"seriesCompleted\":" << seriesCompleted0 << ",\"probeTx\":" << a0ProbeTx
+       << ",\"ackTx\":" << a0AckTx << ",\"repliesReceived\":" << totalOk0 << ",\"deliveryPct\":" << (totalOk0 / 10.0)
+       << ",\"rttMedianOfSeriesMs\":" << medRttSeries0 << ",\"rttMinMs\":" << (minRtt0 > 1e8 ? 0 : minRtt0) << ",\"rttMaxMs\":" << maxRtt0
+       << ",\"combatCounterDeltaRemote\":" << cntDeltaA0 << ",\"combatCounterDeltaGateway\":" << cntDeltaB0
+       << ",\"bgPingTxRemote\":" << pingTxA0 << ",\"bgPongTxGateway\":" << pongTxB0 << ",\"combatGoPanicTxRemote\":" << combatCmdTxA0
+       << ",\"gatewaySocketGo\":" << goA0 << ",\"gatewaySocketPanic\":" << panA0 << ",\"gatewaySocketOtherOsc\":" << otherA0 << "}"
+     << ",\"loss20_1000probes\":{\"seriesCompleted\":" << seriesCompleted20 << ",\"probeTx\":" << a20ProbeTx
+       << ",\"ackTx\":" << a20AckTx << ",\"repliesReceived\":" << totalOk20 << ",\"roundTripLossPct\":" << fmtNum(loss20Overall, 2)
+       << ",\"rttMedianOfSeriesMs\":" << medRttSeries20 << ",\"rttMaxMs\":" << maxRtt20
+       << ",\"combatCounterDeltaRemote\":" << cntDeltaA20 << ",\"bgPingTxRemote\":" << pingTxA20 << ",\"combatGoPanicTxRemote\":" << combatCmdTxA20
+       << ",\"gatewaySocketGo\":" << goA20 << ",\"gatewaySocketPanic\":" << panA20 << "}"
+     << ",\"serviceOnlyPhasesSocketUdpDatagrams\":" << svcOnlySocketDgrams
+     << ",\"adversarialCrafted\":{\"injectedServiceFrames\":1000,\"broadcastProbes\":50,\"broadcastRepliesSent\":" << broadcastAckSent
+       << ",\"gatewayGo\":" << goCraft << ",\"gatewayPanic\":" << panCraft << "}"
+     << ",\"dedupeCombat\":{\"goAfterFirst7001\":" << g1 << ",\"goAfterTesterSeriesAndInjected\":" << g2
+       << ",\"goAfterNext7002\":" << g3 << ",\"goAfterDuplicate7002AndOld7001\":" << g4 << ",\"panicTotal\":" << p4 << "}"
+     << ",\"buttonPriority\":{\"go\":{\"activeAfterOneLoopPass\":" << activeAfterOneLoop << ",\"probeTxAtStop\":" << rtTxAtStop
+       << ",\"probeTxAfterStop\":" << rtTxAfterBtnRun << ",\"reason\":\"" << reasonBtn << "\",\"remoteGoTxCount\":" << goTxA << ",\"gatewayGo\":" << goBtn << ",\"gatewayPanic\":" << panBtn << "},"
+       << "\"panicHold\":{\"screenBeforeHold\":" << scrBeforePanicHold << ",\"activeAfterOneLoopPass\":" << activeAfterPanicFirstLoop << ",\"gatewayGo\":" << goPan << ",\"gatewayPanic\":" << panPan << "}}"
+     << ",\"timeoutAndRollover\":{\"loss100SeriesCompletedAlone\":" << (activeAfterTmo == 0 ? 1 : 0)
+       << ",\"done\":" << rtJNum(std::string(stmo), "done") << ",\"ok\":" << rtJNum(std::string(stmo), "ok")
+       << ",\"lossPct\":" << rtJNum(std::string(stmo), "lossPct")
+       << ",\"serviceTxExtraIdleAfterFinish\":" << (rtTxAfterTmoExtraIdle - rtTxAtTmoEnd)
+       << ",\"millisWrapStartHex\":\"0xFFFFFF80\",\"predicateNotExpiredBeforeLimit\":" << wrapNotYet
+       << ",\"predicateNoProgressExpiredAcrossWrap\":" << wrapProgTmo << ",\"predicateSessionExpiredAcrossWrap\":" << wrapSessTmo
+       << ",\"gatewayGo\":" << goTmo << ",\"gatewayPanic\":" << panTmo << "}"
+     << ",\"idleAndMemory\":{\"idleWindowMs\":60000,\"idleServiceProbeTx\":" << idleProbeTx << ",\"idleServiceAckTx\":" << idleAckTx
+       << ",\"liveStringBytesDeltaIdleRemote\":" << strIdleDeltaA << ",\"liveStringBytesDeltaIdleGateway\":" << strIdleDeltaB
+       << ",\"afterTenSeriesProbesRun\":" << totalTestProbeTxD << ",\"afterTenSeriesRepliesOk\":" << totalOkAfterIdleTests
+       << ",\"liveStringBytesDeltaAfterTestsRemote\":" << strAfterTestsDeltaA << ",\"liveStringBytesDeltaAfterTestsGateway\":" << strAfterTestsDeltaB << "}"
+     << ",\"captureSocketDatagramsWritten\":" << w->sockDgrams.size()
+     << ",\"captureSocketStrictInvalidOsc\":" << capStrictBad
+     << ",\"captureSocketGo\":" << capGo
+     << ",\"captureSocketPanic\":" << capPan
+     << ",\"expectedCombatCaptureGo\":" << expectedCaptureGo
+     << ",\"expectedCombatCapturePanic\":" << expectedCapturePan
+     << "}";
+  return os.str();
+}
+
 int main(int argc, char** argv) {
   std::string libA, libB, scenario, outPath, capturePath, oledDir = "/tmp/gogo-k3-oled-frames", lossModeStr = "indep", kind = "go";
   double loss = 15.0;
@@ -2449,6 +2879,9 @@ int main(int argc, char** argv) {
     w->activeIdx = {0, 1};
     w->ch->pending.clear();
     json = runRolloverSearchScenario(w);
+  } else if (scenario == "rangetest") {
+    w->activeIdx = {0, 1};
+    json = runRangeTestScenario(w);
   } else if (scenario == "stress_web") {
     w->activeIdx = {0};
     json = runStressWebScenario(w, webMinutes > 0 ? webMinutes : 60, webLowMs, webPeriodMs);

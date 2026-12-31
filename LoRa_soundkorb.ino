@@ -254,6 +254,7 @@ void loop() {
   uint32_t prevPinSampleAt = lastPinSampleAt;
   now = (uint32_t)millis();
   bool rawNowPressed = (digitalRead(BUTTON_PIN) == LOW);
+  if (rawNowPressed && rangeTestIsActive()) rangeTestStopNow(RT_REASON_BUTTON);
   lastPinSampleAt = now;
   if (rawNowPressed != prevRawPinPressed) {
     prevRawPinPressed = rawNowPressed;
@@ -523,6 +524,7 @@ void loop() {
     }
 
     if (isLoRaRemote()) {
+      if (rangeTestIsActive()) serviceRangeTest();
       sendHeartbeat();
       retryPendingAck();
     }

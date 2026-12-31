@@ -25,6 +25,7 @@ static bool searchDwelling = false;
 static uint8_t searchIdx = 0;
 static unsigned long searchDwellStart = 0;
 static float searchFreqNow = 0;
+static bool spectrumActive = false;
 static void tuneTo(float f);
 static uint8_t pickCleanestBin();
 static void masterAdoptBin(uint8_t idx);
@@ -111,6 +112,7 @@ bool isLoRaGateway() {
 }
 
 bool initLoRa() {
+  rangeTestStopNow(RT_REASON_RESET);
   if (loraInitialized) return true;
 
   DBGLN("[LORA] begin");
@@ -165,6 +167,7 @@ bool initLoRa() {
 }
 
 void stopLoRa() {
+  rangeTestStopNow(RT_REASON_MODE);
   if (!loraInitialized) return;
   lora.sleep();
   loraInitialized = false;
@@ -244,6 +247,197 @@ bool sendCommand(uint8_t type, uint32_t targetId) {
   retryCount = 0;
   lastTxTime = (unsigned long)millis();
   return ok;
+}
+
+// ---------------------------------------------------------------------------
+// Service range/response tester: isolated packet types, static memory only.
+// Never touches combat dedupe (acceptNewPacket only runs for PKT_GO/PKT_PANIC),
+// never advances radioCfg.counter, never calls emitGatewayAction/OSC/HID output.
+// ---------------------------------------------------------------------------
+static bool rtActive = false;
+static bool rtProbeInFlight = false;
+static uint8_t rtTargetN = 0;
+static uint8_t rtDone = 0;
+static uint8_t rtOkCount = 0;
+static uint16_t rtSeqCounter = 0;
+static uint8_t rtCurrentSeq8 = 0;
+static uint32_t rtProbeStartMs = 0;
+static uint32_t rtLastTxStartMs = 0;
+static uint32_t rtSessionStartMs = 0;
+static uint32_t rtLastProgressMs = 0;
+static uint32_t rtRttBuf[RANGE_TEST_MAX_N];
+static uint32_t rtMedRttMs = 0, rtMinRttMs = 0, rtMaxRttMs = 0;
+static int16_t rtLastRssi = 0, rtLastGwRssi = 0;
+static int16_t rtLastSnrQ = 0, rtLastGwSnrQ = 0;  // quarter-dB units (exact RadioLib SNR resolution)
+static bool rtHasMetrics = false;
+static uint32_t rtResultId = 0;
+static uint8_t rtReason = RT_REASON_NONE;
+
+static void formatQ4Signed(char* dst, size_t cap, int16_t q4) {
+  int v = (int)q4;
+  if (v < 0) v = -v;
+  snprintf(dst, cap, "%s%d.%02d", q4 < 0 ? "-" : "", v / 4, (v % 4) * 25);
+}
+
+bool rangeTestTimeoutExpired(uint32_t nowMs, uint32_t sessionStartMs, uint32_t lastProgressMs) {
+  return (uint32_t)(nowMs - sessionStartMs) >= RANGE_TEST_IDLE_TIMEOUT_MS ||
+         (uint32_t)(nowMs - lastProgressMs) >= RANGE_TEST_NO_PROGRESS_TIMEOUT_MS;
+}
+
+bool rangeTestIsActive() { return rtActive; }
+
+void rangeTestStopNow(uint8_t reason) {
+  if (reason != RT_REASON_RESET) {
+    if (reason != RT_REASON_MODE || rtActive) rtReason = reason;
+  } else {
+    rtReason = RT_REASON_NONE;
+  }
+  rtActive = false;
+  rtProbeInFlight = false;
+  if (reason == RT_REASON_RESET) {
+    rtTargetN = 0; rtDone = 0; rtOkCount = 0; rtHasMetrics = false;
+  }
+}
+
+static void rangeTestFinishRun() {
+  uint32_t tmp[RANGE_TEST_MAX_N];
+  for (uint8_t i = 0; i < rtOkCount; i++) tmp[i] = rtRttBuf[i];
+  for (uint8_t i = 1; i < rtOkCount; i++) {
+    uint32_t v = tmp[i];
+    int j = (int)i - 1;
+    while (j >= 0 && tmp[j] > v) { tmp[j + 1] = tmp[j]; j--; }
+    tmp[j + 1] = v;
+  }
+  if (rtOkCount > 0) {
+    rtMinRttMs = tmp[0];
+    rtMaxRttMs = tmp[rtOkCount - 1];
+    rtMedRttMs = (rtOkCount & 1) ? tmp[rtOkCount / 2]
+                                 : (uint32_t)(((uint64_t)tmp[rtOkCount / 2 - 1] + tmp[rtOkCount / 2] + 1ULL) / 2ULL);
+  } else {
+    rtMinRttMs = rtMaxRttMs = rtMedRttMs = 0;
+  }
+  rtActive = false;
+  rtProbeInFlight = false;
+  rtReason = RT_REASON_DONE;
+  rtResultId++;
+}
+
+bool rangeTestStart(uint8_t totalProbes) {
+  if (totalProbes == 0 || totalProbes > RANGE_TEST_MAX_N) return false;
+  if (!loraInitialized || controlMode != MODE_LORA_REMOTE || spectrumActive || waitingForAck) return false;
+  if (pairedRxId == 0) return false;
+  uint32_t now = (uint32_t)millis();
+  memset(rtRttBuf, 0, sizeof(rtRttBuf));
+  rtTargetN = totalProbes;
+  rtDone = 0;
+  rtOkCount = 0;
+  rtProbeInFlight = false;
+  rtHasMetrics = false;
+  rtMedRttMs = rtMinRttMs = rtMaxRttMs = 0;
+  rtLastRssi = rtLastGwRssi = 0;
+  rtLastSnrQ = rtLastGwSnrQ = 0;
+  rtSessionStartMs = now;
+  rtLastProgressMs = now;
+  rtLastTxStartMs = now - RANGE_TEST_PERIOD_MS;
+  rtReason = RT_REASON_START;
+  rtActive = true;
+  return true;
+}
+
+static void rangeTestHandleProbe(const LoRaPacket& p, int16_t gwRssi, float gwSnr) {
+  if (!isLoRaGateway() || p.type != PKT_RANGE_TEST || p.targetId != deviceId) return;
+  if (!loraInitialized || spectrumActive || currentScreen == SCREEN_SPECTRUM || !canSendNow()) return;
+  int r = (int)lroundf((float)gwRssi);
+  if (r < -128) r = -128; else if (r > 127) r = 127;
+  int sq = (int)lroundf(gwSnr * 4.0f);
+  if (sq < -128) sq = -128; else if (sq > 127) sq = 127;
+  uint16_t cntWord = (uint16_t)(((uint16_t)(uint8_t)sq << 8) | (uint8_t)(p.counter & 0xFF));
+  transmitPacket(PKT_RANGE_TEST_ACK, p.senderId, (uint8_t)(int8_t)r, cntWord);
+}
+
+static void rangeTestHandleReply(const LoRaPacket& p, int16_t rxRssi, float rxSnr, uint32_t nowRxMs) {
+  if (!rtActive || !rtProbeInFlight) return;
+  if ((uint8_t)(p.counter & 0xFF) != rtCurrentSeq8) return;
+  uint32_t rtt = (uint32_t)(nowRxMs - rtProbeStartMs);
+  rtProbeInFlight = false;
+  if (rtOkCount < RANGE_TEST_MAX_N) rtRttBuf[rtOkCount++] = rtt;
+  rtLastRssi = rxRssi;
+  rtLastSnrQ = (int16_t)lroundf(rxSnr * 4.0f);
+  int gq = (int)(int8_t)(uint8_t)(p.counter >> 8);
+  rtLastGwSnrQ = (int16_t)gq;
+  rtLastGwRssi = (int16_t)(int8_t)p.ackCommand;
+  rtHasMetrics = true;
+  rtDone++;
+  rtLastProgressMs = (uint32_t)millis();
+  if (rtDone >= rtTargetN) rangeTestFinishRun();
+}
+
+void serviceRangeTest() {
+  if (!rtActive) return;
+  if (!loraInitialized || !isLoRaRemote() || spectrumActive || currentScreen == SCREEN_SPECTRUM) {
+    rangeTestStopNow(RT_REASON_MODE);
+    return;
+  }
+  uint32_t now = (uint32_t)millis();
+  if (rangeTestTimeoutExpired(now, rtSessionStartMs, rtLastProgressMs)) {
+    rangeTestStopNow(RT_REASON_TIMEOUT);
+    return;
+  }
+  if (rtProbeInFlight && (uint32_t)(now - rtProbeStartMs) >= RANGE_TEST_REPLY_TIMEOUT_MS) {
+    rtProbeInFlight = false;
+    rtDone++;
+    rtLastProgressMs = now;
+    if (rtDone >= rtTargetN) { rangeTestFinishRun(); return; }
+  }
+  if (!rtProbeInFlight && rtDone < rtTargetN && !waitingForAck && canSendNow()) {
+    if ((uint32_t)(now - rtLastTxStartMs) >= RANGE_TEST_PERIOD_MS) {
+      uint8_t seq8 = (uint8_t)(rtSeqCounter & 0xFF);
+      rtSeqCounter = (uint16_t)(rtSeqCounter + 1);
+      rtCurrentSeq8 = seq8;
+      rtProbeStartMs = (uint32_t)millis();
+      rtLastTxStartMs = rtProbeStartMs;
+      bool ok = transmitPacket(PKT_RANGE_TEST, pairedRxId, 0, (uint16_t)seq8);
+      rtLastProgressMs = (uint32_t)millis();
+      if (ok) {
+        rtProbeInFlight = true;
+      } else {
+        rtDone++;
+        if (rtDone >= rtTargetN) { rangeTestFinishRun(); return; }
+      }
+    }
+  }
+}
+
+void rangeTestFormatStatusJson(char* out, size_t cap) {
+  if (!out || cap == 0) return;
+  char snrB[16], gsnrB[16];
+  formatQ4Signed(snrB, sizeof(snrB), rtLastSnrQ);
+  formatQ4Signed(gsnrB, sizeof(gsnrB), rtLastGwSnrQ);
+  uint8_t lost = (rtDone >= rtOkCount) ? (uint8_t)(rtDone - rtOkCount) : 0;
+  int loss10 = (rtDone > 0) ? (int)((1000UL * (unsigned long)lost) / (unsigned long)rtDone) : 0;
+  uint8_t complete = (rtTargetN > 0 && rtDone >= rtTargetN && rtReason == RT_REASON_DONE) ? 1 : 0;
+  const char* rsn = "none";
+  switch (rtReason) {
+    case RT_REASON_START: rsn = "start"; break;
+    case RT_REASON_DONE: rsn = "done"; break;
+    case RT_REASON_USER_STOP: rsn = "stop"; break;
+    case RT_REASON_BUTTON: rsn = "button"; break;
+    case RT_REASON_TIMEOUT: rsn = "timeout"; break;
+    case RT_REASON_MODE: rsn = "mode"; break;
+    default: break;
+  }
+  uint8_t canStart = (loraInitialized && controlMode == MODE_LORA_REMOTE && pairedRxId != 0 &&
+                      !spectrumActive && !waitingForAck) ? 1 : 0;
+  snprintf(out, cap,
+    "{\"active\":%d,\"done\":%u,\"total\":%u,\"ok\":%u,\"lost\":%u,\"lossPct\":%d.%d,"
+    "\"rttMed\":%lu,\"rttMin\":%lu,\"rttMax\":%lu,"
+    "\"hasMetrics\":%d,\"rssi\":%d,\"snr\":%s,\"gwRssi\":%d,\"gwSnr\":%s,"
+    "\"complete\":%u,\"resultId\":%lu,\"reason\":\"%s\",\"canStart\":%d,\"paired\":%d}",
+    rtActive ? 1 : 0, (unsigned)rtDone, (unsigned)rtTargetN, (unsigned)rtOkCount, (unsigned)lost,
+    loss10 / 10, loss10 % 10,
+    (unsigned long)rtMedRttMs, (unsigned long)rtMinRttMs, (unsigned long)rtMaxRttMs,
+    rtHasMetrics ? 1 : 0, (int)rtLastRssi, snrB, (int)rtLastGwRssi, gsnrB,
+    (unsigned)complete, (unsigned long)rtResultId, rsn, (int)canStart, pairedRxId ? 1 : 0);
 }
 
 bool acceptNewPacket(uint32_t sender, uint16_t counter) {
@@ -352,6 +546,9 @@ void processLoRaPacket() {
 
     if (p.type == PKT_PING) {
       sendPacket(PKT_PONG, p.senderId, 0);
+    } else if (p.type == PKT_RANGE_TEST && p.targetId == deviceId) {
+      // Service probe: reply with probe number and RX RSSI/SNR only, never GO/PANIC.
+      rangeTestHandleProbe(p, lastPeerRssi, lastPeerSnr);
     } else if (isCommand) {
       // Schedule one ACK after a short quiet gap so it is sent once per burst and
       // arrives when the remote has finished transmitting and is listening.
@@ -379,7 +576,9 @@ void processLoRaPacket() {
     rememberDiscoveredPeer(p.senderId, (int16_t)lora.getRSSI(), lora.getSNR());
     rxPacketCount++;
 
-    if (p.type == PKT_PONG || p.type == PKT_BEACON) {
+    if (p.type == PKT_RANGE_TEST_ACK && fromPaired && p.targetId == deviceId) {
+      rangeTestHandleReply(p, lastPeerRssi, lastPeerSnr, nowRx);
+    } else if (p.type == PKT_PONG || p.type == PKT_BEACON) {
       // linkOK / lastLinkSeen already updated above only for the paired gateway
     } else if (p.type == PKT_HOP && freqAuto) {
       if (fromPaired && p.ackCommand < gridCount()) {
@@ -414,7 +613,7 @@ void sendHeartbeat() {
   // gateway's 2 s beacon and the packets then collide in bursts.
   static unsigned long pingJitter = 0;
   // Never transmit a background PING over a command ACK, during debounce, or inside the click window.
-  bool quietAroundButton = debEdgePending || (uint32_t)(now - lastButtonReleaseRawMs) < 320UL;
+  bool quietAroundButton = debEdgePending || (rtActive && rtProbeInFlight) || (uint32_t)(now - lastButtonReleaseRawMs) < 320UL;
   if (!waitingForAck && !quietAroundButton && (uint32_t)(now - (uint32_t)lastPingTime) >= PING_INTERVAL + pingJitter) {
     pingJitter = (unsigned long)random(0, 500);
     if (sendPacket(PKT_PING, pairedRxId ? pairedRxId : 0xFFFFFFFF, 0)) {
@@ -549,9 +748,9 @@ void cycleFrequency() {
 // ============================================================================
 // Spectrum view: sweep the region band, sample instantaneous RSSI per bin.
 // ============================================================================
-static bool spectrumActive = false;
 
 void enterSpectrum() {
+  rangeTestStopNow(RT_REASON_MODE);
   if (!loraInitialized) initLoRa();
   spectrumActive = true;
   spectrumPos = 0;

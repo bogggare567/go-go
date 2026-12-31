@@ -651,6 +651,33 @@ static void handleQlabQuery() {
   server.send(200, "application/json", "{\"err\":\"no reply from QLab\"}");
 }
 
+static void handleRangeTestGet() {
+  char buf[512];
+  rangeTestFormatStatusJson(buf, sizeof(buf));
+  server.send(200, "application/json", buf);
+}
+
+static void handleRangeTestPost() {
+  String act = server.arg("action");
+  if (act == "stop") {
+    rangeTestStopNow(RT_REASON_USER_STOP);
+    server.send(200, "application/json", "{\"ok\":true}");
+    return;
+  }
+  int n = 0;
+  if (act == "single") n = 1;
+  else if (act == "series") n = RANGE_TEST_SERIES_N;
+  if (n == 0) {
+    server.send(400, "application/json", "{\"ok\":false,\"err\":\"action\"}");
+    return;
+  }
+  if (!rangeTestStart((uint8_t)n)) {
+    server.send(409, "application/json", "{\"ok\":false,\"err\":\"notready\"}");
+    return;
+  }
+  server.send(200, "application/json", "{\"ok\":true}");
+}
+
 static void startServer() {
   server.on("/", HTTP_GET, []() {
     server.send_P(200, "text/html", WEB_PAGE);
@@ -660,6 +687,8 @@ static void startServer() {
   server.on("/api/config", HTTP_POST, handleConfigPost);
   server.on("/api/spectrum", HTTP_GET, handleSpectrumGet);
   server.on("/api/spectrum", HTTP_POST, handleSpectrumPost);
+  server.on("/api/rangetest", HTTP_GET, handleRangeTestGet);
+  server.on("/api/rangetest", HTTP_POST, handleRangeTestPost);
   server.on("/api/go", HTTP_POST, []() { performGO(); server.send(200, "application/json", "{}"); });
   server.on("/api/panic", HTTP_POST, []() { performPanic(); server.send(200, "application/json", "{}"); });
   server.on("/font.css", HTTP_GET, []() {

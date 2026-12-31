@@ -305,6 +305,7 @@ bool isConnectionReady() {
 }
 
 void performGO() {
+  if (rangeTestIsActive()) rangeTestStopNow(RT_REASON_USER_STOP);
   DBGLN("[ACTION] GO");
 
   if (!isConnectionReady()) {
@@ -335,6 +336,7 @@ void performGO() {
 }
 
 void performPanic() {
+  if (rangeTestIsActive()) rangeTestStopNow(RT_REASON_USER_STOP);
   DBGLN("[ACTION] PANIC");
 
   if (!isConnectionReady()) {

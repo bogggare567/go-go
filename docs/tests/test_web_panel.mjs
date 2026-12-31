@@ -66,6 +66,9 @@ function makeEnv(fetchImpl) {
     if (String(url).startsWith('/api/status')) {
       return { ok: true, status: 200, json: async () => statusPayload, text: async () => JSON.stringify(statusPayload) };
     }
+    if (String(url).startsWith('/api/rangetest')) {
+      return { ok: true, status: 200, json: async () => ({ active: 0, done: 0, total: 0, ok: 0, lost: 0, lossPct: 0, rttMed: 0, rttMin: 0, rttMax: 0, hasMetrics: 0, rssi: 0, snr: 0, gwRssi: 0, gwSnr: 0, complete: 0, resultId: 0, reason: 'none', canStart: 1, paired: 1 }), text: async () => '' };
+    }
     if (String(url).startsWith('/api/otacheck')) {
       return { ok: true, status: 200, json: async () => ({ cur: 'v16.20', latest: 'v16.20' }) };
     }
@@ -238,6 +241,83 @@ const flush = () => new Promise((r) => setImmediate(r));
   check('factory reset confirmed posts once and shows reboot message',
     env.calls.filter((c) => c.url === '/api/factory-reset' && c.opts?.method === 'POST').length === 1 &&
     env.getEl('otamsg').textContent.includes('перезагружается'));
+}
+
+
+// 6. Range tester UI: distance parsing, JSON/CSV/SVG builders, freshness & clear guards.
+{
+  const env = makeEnv();
+  await flush();
+  check('distance parser accepts dot and comma decimals',
+    env.ctx.rtParseDistance('25.5') === 25.5 && env.ctx.rtParseDistance('30,5') === 30.5 && env.ctx.rtParseDistance('70') === 70);
+  check('distance parser rejects NaN, empty, zero and negatives',
+    env.ctx.rtParseDistance('abc') === null && env.ctx.rtParseDistance('') === null &&
+    env.ctx.rtParseDistance('0') === null && env.ctx.rtParseDistance('-4') === null && env.ctx.rtParseDistance('NaN') === null);
+
+  const sample = [
+    { distanceM: 10, conditions: 'Прямая видимость', lossPct: 0, rttMedianMs: 110, rssiDbm: -60, snrDb: 9.5, time: '2026-12-31T01:00:00.000Z' },
+    { distanceM: 35, conditions: 'Зрители; плотные', lossPct: 10, rttMedianMs: 118, rssiDbm: -75, snrDb: 5.25, time: '2026-12-31T01:01:00.000Z' },
+    { distanceM: 80, conditions: 'Стены', lossPct: 100, rttMedianMs: null, rssiDbm: null, snrDb: null, time: '2026-12-31T01:02:00.000Z' },
+  ];
+  const jTxt = env.ctx.rtBuildJsonExport(sample, 'v16.21-rc1', 'тест');
+  const parsed = JSON.parse(jTxt);
+  check('JSON export round-trips firmwareVersion, note and 3 points',
+    parsed.firmwareVersion === 'v16.21-rc1' && parsed.note === 'тест' && Array.isArray(parsed.points) && parsed.points.length === 3);
+  const csv = env.ctx.rtBuildCsvExport(sample, 'v16.21-rc1', 'тест;владелец');
+  const csvLines = csv.split('\r\n').filter((l) => l.length > 0);
+  check('CSV export has UTF-8 BOM, header and 3 data rows', csv.charCodeAt(0) === 0xFEFF && csvLines.length === 4 && csvLines[0].includes('Расстояние (м)'));
+  check('CSV quotes embedded semicolons and keeps 100%-loss metrics empty',
+    csvLines[2].includes('"Зрители; плотные"') && csvLines[3].includes('100;;;'));
+  const svgFull = env.ctx.rtChartSvg(sample, 'пусто');
+  const svgEmpty = env.ctx.rtChartSvg([], 'Пока нет точек — сделайте первую пробу');
+  check('SVG chart renders 3 point circles and empty-state label',
+    (svgFull.match(/<circle /g) || []).length === 3 && svgEmpty.includes('Пока нет точек'));
+
+  // Freshness gate flow with scripted /api/rangetest responses.
+  let nextGetStatus = null;
+  let resultSeq = 0;
+  const env2 = makeEnv(async (url, opts, def, calls) => {
+    const u = String(url);
+    calls.push({ url: u, opts });
+    if (u.startsWith('/api/rangetest') && opts?.method === 'POST') {
+      return { ok: true, status: 200, json: async () => ({ ok: true }), text: async () => '{"ok":true}' };
+    }
+    if (u.startsWith('/api/rangetest')) {
+      if (nextGetStatus) { const s = nextGetStatus; nextGetStatus = null; return { ok: true, status: 200, json: async () => s, text: async () => '' }; }
+      return { ok: true, status: 200, json: async () => ({ active: 1, done: 3, total: 20, ok: 3, lost: 0, lossPct: 0, rttMed: 111, rttMin: 110, rttMax: 115, hasMetrics: 1, rssi: -60, snr: 9, gwRssi: -62, gwSnr: 8, complete: 0, resultId: resultSeq, reason: 'start', canStart: 1, paired: 1 }), text: async () => '' };
+    }
+    return def(url, opts, calls);
+  });
+  await flush();
+  check('record point starts disabled on fresh panel entry', env2.getEl('rtSavePointBtn').disabled === true);
+  env2.getEl('rtDist').value = '30';
+  env2.ctx.rtOnDistInput();
+  check('distance alone without a new run keeps record button disabled', env2.getEl('rtSavePointBtn').disabled === true);
+  env2.ctx.rtSavePoint();
+  check('direct save call without fresh result writes nothing', env2.ctx.rtPoints.length === 0);
+
+  await env2.ctx.rtStart('series');
+  check('starting series marks panel busy and keeps save disabled', env2.getEl('rtSavePointBtn').disabled === true);
+  await env2.ctx.rtPollOnce();  // mid-series active=1
+  check('mid-series status shows running and still blocks recording', env2.getEl('rtSavePointBtn').disabled === true);
+  nextGetStatus = { active: 0, done: 20, total: 20, ok: 19, lost: 1, lossPct: 5, rttMed: 116, rttMin: 108, rttMax: 140, hasMetrics: 1, rssi: -61, snr: 8.5, gwRssi: -63, gwSnr: 8.25, complete: 1, resultId: 7, reason: 'done', canStart: 1, paired: 1 };
+  await env2.ctx.rtPollOnce();
+  check('fresh completed series enables record point for unchanged distance', env2.getEl('rtSavePointBtn').disabled === false);
+  env2.ctx.rtSavePoint();
+  check('recording saves exact series result and re-locks against duplicate save',
+    env2.ctx.rtPoints.length === 1 && env2.ctx.rtPoints[0].distanceM === 30 && env2.ctx.rtPoints[0].lossPct === 5 && env2.getEl('rtSavePointBtn').disabled === true);
+
+  env2.getEl('rtDist').value = '90';
+  env2.ctx.rtOnDistInput();
+  check('changing distance after measurement blocks saving old metrics for new meters',
+    env2.getEl('rtSavePointBtn').disabled === true && env2.getEl('rtSaveHint').textContent.includes('Расстояние изменилось'));
+
+  env2.ctx.confirm = () => false;
+  env2.ctx.rtClearPoints();
+  check('cancelled confirm does NOT clear recorded points', env2.ctx.rtPoints.length === 1);
+  env2.ctx.confirm = () => true;
+  env2.ctx.rtClearPoints();
+  check('confirmed clear empties recorded points', env2.ctx.rtPoints.length === 0);
 }
 
 if (failures) {

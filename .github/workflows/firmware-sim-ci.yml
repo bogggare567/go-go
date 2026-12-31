@@ -58,6 +58,12 @@ jobs:
             echo "sim-single.json missing" > ci-out/logs/sim-sanity.log
             echo "99" > ci-out/logs/sim-sanity.exit
           fi
+          if [ -x /tmp/sim-ci/driver-build/sim_driver ]; then
+            run_test range-tester python3 docs/tests/sim/run_range_tester_host.py --sim-dir /tmp/sim-ci/driver-build --work /tmp/sim-ci-rangetest
+          else
+            echo "sim driver binary missing for range-tester" > ci-out/logs/range-tester.log
+            echo "99" > ci-out/logs/range-tester.exit
+          fi
           exit 0
 
       - name: Install arduino-cli

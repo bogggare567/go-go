@@ -178,6 +178,14 @@ const unsigned long ACK_TIMEOUT = 190;             // interval before single-pac
 const int MAX_RETRIES = 1;                          // max background ACK retry packets (bounded live latency)
 const unsigned long BUTTON_DEBOUNCE_MS = 20;        // GPIO0 contact bounce filter
 
+// Non-blocking range/response tester (service packets only; never in combat loop when idle).
+const uint8_t RANGE_TEST_SERIES_N = 20;
+const uint8_t RANGE_TEST_MAX_N = 20;
+const unsigned long RANGE_TEST_REPLY_TIMEOUT_MS = 220;   // max RTT wait for one probe reply
+const unsigned long RANGE_TEST_PERIOD_MS = 280;          // spacing between probe starts (gentle on air)
+const unsigned long RANGE_TEST_IDLE_TIMEOUT_MS = 75000UL;        // session cap after last web start command
+const unsigned long RANGE_TEST_NO_PROGRESS_TIMEOUT_MS = 20000UL; // stop if session makes no probe progress
+
 // ============================================================================
 // Battery / LED
 // ============================================================================
@@ -193,7 +201,9 @@ enum PacketType : uint8_t {
   PKT_PANIC = 0x04,
   PKT_ACK   = 0x05,
   PKT_BEACON = 0x06,
-  PKT_HOP   = 0x07   // master announces a channel change; ackCommand = grid index
+  PKT_HOP   = 0x07,  // master announces a channel change; ackCommand = grid index
+  PKT_RANGE_TEST     = 0x08,  // service link test probe (never triggers GO/PANIC)
+  PKT_RANGE_TEST_ACK = 0x09   // service link test reply (never triggers GO/PANIC)
 };
 
 #pragma pack(push, 1)
@@ -207,6 +217,7 @@ struct LoRaPacket {
   uint16_t crc;
 };
 #pragma pack(pop)
+static_assert(sizeof(LoRaPacket) == 15, "LoRa air packet layout must stay 15 bytes for v16.20 compatibility");
 
 struct DiscoveredPeer {
   uint32_t id;

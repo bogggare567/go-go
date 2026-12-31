@@ -588,6 +588,18 @@ static void boardSetWebLoopHook(void (*fn)(void*), void* tag) { simRt().webLoopH
 static void boardSetButtonWaveHook(int (*fn)(uint32_t, void*), void* tag) { simRt().pinWaveFn = fn; simRt().pinWaveTag = tag; }
 static long boardGetLiveStringCount(void) { return simRt().liveStringObjects; }
 static long long boardGetLiveStringBytes(void) { return simRt().liveStringHeapBytes; }
+// Weak linkage: baseline v16.20 .so in paired runs has no tester functions and must still dlopen cleanly.
+extern bool rangeTestStart(uint8_t n) __attribute__((weak));
+extern void rangeTestStopNow(uint8_t reason) __attribute__((weak));
+extern bool rangeTestIsActive(void) __attribute__((weak));
+extern void rangeTestFormatStatusJson(char* out, size_t cap) __attribute__((weak));
+extern bool rangeTestTimeoutExpired(uint32_t nowMs, uint32_t sMs, uint32_t pMs) __attribute__((weak));
+static int boardRangeTestStartSim(int count) { return rangeTestStart ? (rangeTestStart((uint8_t)count) ? 1 : 0) : -1; }
+static void boardRangeTestStopSim(void) { if (rangeTestStopNow) rangeTestStopNow(3); }
+static int boardRangeTestActiveSim(void) { return rangeTestIsActive ? (rangeTestIsActive() ? 1 : 0) : 0; }
+static void boardRangeTestStatusJsonSim(char* out, int cap) { if (out && cap > 0) { if (rangeTestFormatStatusJson) rangeTestFormatStatusJson(out, (size_t)cap); else out[0] = '\0'; } }
+static void boardSetSimRssiSnr(float rssi, float snr) { simRt().loraRssi = rssi; simRt().loraSnr = snr; }
+static int boardRangeTestTimeoutExpiredSim(uint32_t nowMs, uint32_t sMs, uint32_t pMs) { return rangeTestTimeoutExpired ? (rangeTestTimeoutExpired(nowMs, sMs, pMs) ? 1 : 0) : -1; }
 
 extern "C" SimBoardApi* getSimApi(void) {
   static SimBoardApi api = {
@@ -628,7 +640,13 @@ extern "C" SimBoardApi* getSimApi(void) {
     boardSetWebLoopHook,
     boardSetButtonWaveHook,
     boardGetLiveStringCount,
-    boardGetLiveStringBytes
+    boardGetLiveStringBytes,
+    boardRangeTestStartSim,
+    boardRangeTestStopSim,
+    boardRangeTestActiveSim,
+    boardRangeTestStatusJsonSim,
+    boardSetSimRssiSnr,
+    boardRangeTestTimeoutExpiredSim
   };
   return &api;
 }

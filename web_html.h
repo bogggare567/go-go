@@ -52,6 +52,8 @@ input[type="file"]{padding:9px;font-size:13px}
 .wide{width:100%}
 .bigbtns{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .bigbtns .btn{flex:1;min-height:64px;padding:14px;font-size:24px;font-weight:600;margin-top:0}
+#rangeCard .bigbtns .btn,#rangeLogCard .bigbtns .btn{min-height:48px;padding:12px 10px;font-size:16px;font-weight:500}
+#rangeCard .btn:disabled,#rangeLogCard .btn:disabled{opacity:.38;cursor:default}
 canvas{width:100%;height:auto;background:#0a0f17;border-radius:8px;border:1px solid var(--line)}
 .warn{color:var(--mut);font-size:14px;margin:8px 0;line-height:1.45;overflow-wrap:anywhere}
 .note{background:rgba(92,178,162,.08);border:1px solid rgba(92,178,162,.24);color:var(--tx);border-radius:8px;padding:10px 12px;font-size:13px;line-height:1.45;margin:10px 0 4px}
@@ -68,6 +70,12 @@ h3{font-weight:600;font-size:15px;letter-spacing:0;text-transform:none;color:var
 #msg{position:fixed;top:10px;right:10px;z-index:10;max-width:calc(100vw - 20px);background:var(--acc);color:#0b0e12;padding:10px 14px;border-radius:10px;display:none;font-weight:500;font-size:14px;box-shadow:0 6px 24px rgba(0,0,0,.35)}
 #cfgerr{color:var(--err);font-weight:500}
 #otamsg,#upline,#qtestout{font-variant-numeric:tabular-nums}
+#rtChartWrap{margin-top:12px}
+#rtChartWrap svg{width:100%;height:auto;display:block;background:var(--card2);border:1px solid var(--line);border-radius:8px}
+.rt-point{padding:8px 4px;border-bottom:1px solid rgba(255,255,255,.07);font-size:13px;line-height:1.45;font-variant-numeric:tabular-nums}
+.rt-point b{color:var(--tx);font-weight:500}
+#rtStatusLine{font-variant-numeric:tabular-nums;font-size:15px;color:var(--tx)}
+#rtSaveHint{color:var(--mut)}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style></head><body>
 <div class="topline"><h1 translate="no">GO<b>-</b>GO</h1><button id="langBtn" aria-label="Язык / Language" onclick="toggleLang()">EN</button></div>
@@ -88,6 +96,7 @@ h3{font-weight:600;font-size:15px;letter-spacing:0;text-transform:none;color:var
 <button class="btn red" onclick="act('panic')">PANIC</button>
 </div>
 <div class="card"><div class="kv" id="stat"></div></div>
+<button class="btn ghost wide" onclick="openRangeTab()" data-t="bOpenRange">Тест дальности и отклика</button>
 </div>
 
 <div class="page" id="p1" style="display:none">
@@ -131,6 +140,40 @@ h3{font-weight:600;font-size:15px;letter-spacing:0;text-transform:none;color:var
 </div>
 
 <div class="page" id="p2" style="display:none">
+<div class="card" id="rangeCard">
+<h3 data-t="hRangeTest">Тест дальности и отклика</h3>
+<div class="note" data-t="wRangeSafe">В тесте команды GO/PANIC не отправляются. Любое нажатие кнопки пульта сразу останавливает тест и возвращает обычный режим.</div>
+<div class="warn" id="rtReadyHint"></div>
+<div class="bigbtns" style="margin-top:8px">
+<button class="btn" id="rtSingleBtn" onclick="rtStart('single')" data-t="bRtSingle">Послать пробу</button>
+<button class="btn" id="rtSeriesBtn" onclick="rtStart('series')" data-t="bRtSeries">Серия 20 проб</button>
+</div>
+<button class="btn red wide" id="rtStopBtn" onclick="rtStop()" disabled data-t="bRtStop">Стоп теста</button>
+<div id="rtStatusLine" class="warn" aria-live="polite"></div>
+<div class="kv" id="rtMetrics"></div>
+<div class="warn" id="rtReasonLine" style="margin-bottom:0"></div>
+</div>
+<div class="card" id="rangeLogCard">
+<h3 data-t="hRangeLog">Точки замера</h3>
+<div class="row">
+<div><label for="rtDist" data-t="lRtDist">Расстояние в метрах</label><input id="rtDist" type="text" inputmode="decimal" autocomplete="off" placeholder="25" data-tph="phRtDist"></div>
+<div><label for="rtCond" data-t="lRtCond">Условия</label><select id="rtCond">
+<option value="los" data-t="cLos">Прямая видимость</option>
+<option value="walls" data-t="cWalls">Стены</option>
+<option value="crowd" data-t="cCrowd">Зрители</option>
+</select></div>
+</div>
+<button class="btn wide" id="rtSavePointBtn" onclick="rtSavePoint()" disabled data-t="bRtSavePoint">Записать точку замера</button>
+<div class="warn" id="rtSaveHint" aria-live="polite"></div>
+<div id="rtChartWrap"></div>
+<div class="warn" style="font-size:12px" id="rtLegend"></div>
+<div id="rtPointList"></div>
+<div class="bigbtns">
+<button class="btn ghost" id="rtDlJsonBtn" onclick="rtDownload('json')" data-t="bRtJson">Скачать JSON</button>
+<button class="btn ghost" id="rtDlCsvBtn" onclick="rtDownload('csv')" data-t="bRtCsv">Скачать CSV</button>
+</div>
+<button class="btn ghost wide" id="rtClearBtn" onclick="rtClearPoints()" data-t="bRtClear">Очистить точки</button>
+</div>
 <div class="card">
 <canvas id="spec" width="640" height="220" role="img" aria-label="Спектр радиоканала / LoRa spectrum"></canvas>
 <div class="warn" data-t="wSweep">Свип ставит радиосвязь на паузу. Восстанавливается в течение секунды после остановки.</div>
@@ -259,6 +302,32 @@ err_wifi:['Имя сети — до 32 символов, пароль WiFi — �
 err_net:['Устройство не ответило. Настройки не сохранены — проверьте WiFi и повторите.','Device did not respond. Settings were not saved - check WiFi and try again.'],
 err_default:['Настройки отклонены устройством. Проверьте значения полей.','Settings rejected by the device. Check field values.'],
 lQPass:['Код QLab','QLab pass'],wWifiHint:['IP цели — адрес Mac с QLab в сети площадки, порт OSC по умолчанию 53000.','Target IP is the Mac with QLab on the venue network, default OSC port 53000.'],
+bOpenRange:['Тест дальности и отклика','Range & response test'],
+hRangeTest:['Тест дальности и отклика','Range & response test'],
+wRangeSafe:['В тесте команды GO/PANIC не отправляются. Любое нажатие кнопки пульта сразу останавливает тест и возвращает обычный режим.','Test probes never trigger GO/PANIC. Pressing the remote button immediately stops the test and returns to normal mode.'],
+bRtSingle:['Послать пробу','Send single probe'],bRtSeries:['Серия 20 проб','20-probe series'],bRtStop:['Стоп теста','Stop test'],
+hRangeLog:['Точки замера','Measurement points'],lRtDist:['Расстояние в метрах','Distance in meters'],phRtDist:['например 25','e.g. 25'],
+lRtCond:['Условия','Conditions'],cLos:['Прямая видимость','Line of sight'],cWalls:['Стены','Walls'],cCrowd:['Зрители','Audience'],
+bRtSavePoint:['Записать точку замера','Record point'],bRtJson:['Скачать JSON','Download JSON'],bRtCsv:['Скачать CSV','Download CSV'],
+bRtClear:['Очистить точки','Clear points'],
+mRtNeedMode:['Тест запускается на пульте в режиме LoRa TX с привязанным гейтвеем (Pair RX). На гейтвее ответы идут автоматически.','Run the test on the remote in LoRa TX mode paired with a gateway (Pair RX). The gateway answers automatically.'],
+mRtBusy:['Сначала дождитесь завершения боевой команды или выберите режим LoRa TX и привязку.','Wait for the combat command or select LoRa TX mode with a paired gateway.'],
+mRtFirst:['Сначала сделайте пробу или серию','Run a probe or series first'],
+mRtBadDist:['Укажите расстояние в метрах числом (например 25 или 25,5)','Enter distance in meters (e.g. 25 or 25.5)'],
+mRtChangedDist:['Расстояние изменилось — сделайте новую пробу или серию для этого расстояния','Distance changed — run a probe or series for this distance'],
+mRtRunSingle:['Идёт проба…','Sending probe…'],mRtRunSeries:['Идёт проба','Probe'],mRtOf:[' из ',' of '],
+mRtDoneOk:['Дошло','Received'],mRtLost:['Потери','Loss'],mRtReadyToSave:['Результат готов — нажмите «Записать точку замера».','Result ready — tap Record point to save.'],mRtJustSaved:['Точка записана. Для следующей укажите расстояние и сделайте новую серию.','Point recorded. For the next one set distance and run a new series.'],
+mRtStopBtn:['Остановлено кнопкой пульта — обычный режим','Stopped by remote button — normal mode'],
+mRtStopManual:['Тест остановлен — обычный режим','Test stopped — normal mode'],
+mRtStopTmo:['Тест остановлен по таймауту — обычный режим','Test stopped on timeout — normal mode'],
+mRtNetErr:['Связь с пультом прервалась. Тест на плате сам завершится или остановится по таймауту.','Connection to remote lost. The test on the board finishes or stops by timeout automatically.'],
+mRtEmpty:['Пока нет точек — сделайте первую пробу','No points yet — run the first probe'],
+mRtClearConfirm:['Удалить все записанные точки замера? Это действие нельзя отменить.','Delete all recorded measurement points? This cannot be undone.'],
+lRtLoss:['Потери, %','Loss, %'],lRtRtt:['RTT медиана, мс','RTT median, ms'],lRtRssi:['RSSI своего приёма, dBm','Own RX RSSI, dBm'],
+lRtSnr:['SNR своего приёма, dB','Own RX SNR, dB'],lRtGwRssi:['RSSI на гейтвее, dBm','Gateway RX RSSI, dBm'],
+lRtGwSnr:['SNR на гейтвее, dB','Gateway RX SNR, dB'],
+noteRtExport:['измерено на плате, тестер дальности','measured on board, range tester'],
+mRtLegend:['Цвет точек — % потерь: зелёный 0–5%, песочный 5–20%, красный выше 20%. Ось X — метры, ось Y — % потерь.','Point color is loss %: green 0-5%, sand 5-20%, red over 20%. X axis is meters, Y axis is loss %.'],
 };
 let lang=localStorage.getItem('gogoLang')||'ru';
 function li(){return lang=='ru'?0:1;}
@@ -268,7 +337,7 @@ document.querySelectorAll('[data-tph]').forEach(el=>el.placeholder=t(el.dataset.
 document.getElementById('langBtn').textContent=lang=='ru'?'EN':'RU';
 document.documentElement.lang=lang;
 document.getElementById('sw').textContent=specOn?t('bStopSweep'):t('bStartSweep');}
-function toggleLang(){lang=lang=='ru'?'en':'ru';localStorage.setItem('gogoLang',lang);applyLang();poll();}
+function toggleLang(){lang=lang=='ru'?'en':'ru';localStorage.setItem('gogoLang',lang);applyLang();if(typeof rtRenderAll==='function')rtRenderAll();poll();}
 applyLang();
 // Browser KeyboardEvent.code -> USB HID usage code (same table the boards
 // speak over BLE HID). Covers letters, digits, function keys and the usual
@@ -312,7 +381,7 @@ show('b_keys',m==1||(m==3&&o==0));
 show('b_wifi',m==0||(m==3&&o==1));
 show('b_osc',m==0||(m==3&&o==1));}
 async function poll(){try{
-let s=await(await fetch('/api/status')).json();
+let s=await(await fetch('/api/status')).json();if(s&&s.ver)rtFwVer=s.ver;
 document.getElementById('devline').textContent=s.name+' · '+s.ver;
 let lora=s.mode==2||s.mode==3, bleOut=s.mode==1||(s.mode==3&&s.out==0), oscOut=s.mode==0||(s.mode==3&&s.out==1);
 let h=kv(t('lModeK'),s.modeName);
@@ -473,5 +542,331 @@ let j=await r.json().catch(()=>({}));
 if(r.ok&&j.ok)m.textContent=t('mRebootingDev');
 else m.textContent=t('mErrorShort')+': '+(j.err||r.status);}
 catch(e){m.textContent=t('mRebootingDev');}}
-loadCfg();poll();setInterval(poll,2000);
+
+// --- Service range & response tester UI (local panel only; offline storage) ---
+var rtPoints=[], rtSt=null, rtFwVer='', rtPolling=false, rtPollFails=0, rtBusyCmd=false;
+var rtAwaiting=false, rtWatchResultId=0, rtFreshReady=false, rtSavedForResultId=-1, rtHintState='first';
+function rtEsc(v){return String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+function rtParseDistance(v){
+  if(v===null||v===undefined)return null;
+  var s=String(v).trim().replace(',', '.');
+  if(!/^\d+(\.\d+)?$/.test(s) && !/^\.\d+$/.test(s))return null;
+  var n=Number(s);
+  if(!isFinite(n)||n<=0||n>100000)return null;
+  return Math.round(n*10)/10;
+}
+function rtConditionLabel(code){
+  if(code==='walls')return t('cWalls');
+  if(code==='crowd')return t('cCrowd');
+  return t('cLos');
+}
+function rtFmtSnr(v){return (Math.round(v*10)/10).toFixed(1);}
+function rtBuildJsonExport(points, fwVer, note){
+  return JSON.stringify({firmwareVersion:fwVer||'', note:note||'', exportedAt:new Date().toISOString(), points:points||[]}, null, 2);
+}
+function rtCsvCell(v){
+  if(v===null||v===undefined)return '';
+  var s=String(v);
+  if(s.indexOf('"')>=0||s.indexOf(';')>=0||s.indexOf('\n')>=0||s.indexOf('\r')>=0)return '"'+s.replace(/"/g,'""')+'"';
+  return s;
+}
+function rtBuildCsvExport(points, fwVer, note){
+  var head=['Расстояние (м)','Условия','% потерь','RTT медиана (мс)','RSSI (dBm)','SNR (dB)','Время','Версия прошивки','Примечание'];
+  var lines=[head.map(rtCsvCell).join(';')];
+  for(var i=0;i<(points||[]).length;i++){
+    var p=points[i];
+    var row=[p.distanceM, p.conditions, p.lossPct, p.rttMedianMs, p.rssiDbm, (p.snrDb===null||p.snrDb===undefined)?null:rtFmtSnr(p.snrDb), p.time, fwVer||'', note||''];
+    lines.push(row.map(rtCsvCell).join(';'));
+  }
+  return '\ufeff'+lines.join('\r\n')+'\r\n';
+}
+function rtChartSvg(points, emptyLabel){
+  var W=360, H=210, x0=38, x1=344, y0=168, yTop=22;
+  var maxD=10, i, p;
+  for(i=0;i<(points||[]).length;i++){p=points[i];if(p.distanceM>maxD)maxD=p.distanceM;}
+  var rawStep=(maxD*1.15)/4, mag=Math.pow(10, Math.floor(Math.log(rawStep)/Math.LN10)), norm=rawStep/mag;
+  var stepN=(norm<=1)?1:((norm<=2)?2:((norm<=2.5)?2.5:((norm<=5)?5:10)));
+  var step=stepN*mag;
+  maxD=Math.ceil((maxD*1.12)/step)*step;
+  if(maxD<step*2)maxD=step*2;
+  var sx=function(d){return x0+(x1-x0)*d/maxD;};
+  var sy=function(l){return y0-(y0-yTop)*Math.min(100,Math.max(0,l))/100;};
+  var out=['<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+rtEsc(t('hRangeLog'))+'">'];
+  var col='#b8c2cc', grid='rgba(184,194,204,0.16)', txCol='#eef0f2';
+  out.push('<line x1="'+x0+'" y1="'+yTop+'" x2="'+x0+'" y2="'+y0+'" stroke="'+col+'" stroke-width="1.5"/>');
+  out.push('<line x1="'+x0+'" y1="'+y0+'" x2="'+x1+'" y2="'+y0+'" stroke="'+col+'" stroke-width="1.5"/>');
+  var ticks=[0,25,50,75,100];
+  for(i=0;i<ticks.length;i++){
+    var yy=sy(ticks[i]);
+    out.push('<line x1="'+(x0-3)+'" y1="'+yy+'" x2="'+x1+'" y2="'+yy+'" stroke="'+grid+'" stroke-width="1"/>');
+    out.push('<text x="'+(x0-6)+'" y="'+(yy+4)+'" text-anchor="end" fill="'+col+'" font-size="10">'+ticks[i]+'</text>');
+  }
+  for(i=0;i<=4;i++){
+    var xv=Math.round(i*step*10)/10, xx=sx(xv);
+    out.push('<line x1="'+xx+'" y1="'+y0+'" x2="'+xx+'" y2="'+(y0+4)+'" stroke="'+col+'"/>');
+    out.push('<text x="'+xx+'" y="'+(y0+16)+'" text-anchor="middle" fill="'+col+'" font-size="10">'+xv+'</text>');
+  }
+  out.push('<text x="6" y="14" fill="'+col+'" font-size="10">% '+(lang==='ru'?'потерь':'loss')+'</text>');
+  if(!points||!points.length){
+    out.push('<text x="'+((x0+x1)/2)+'" y="98" text-anchor="middle" fill="'+txCol+'" font-size="11">'+rtEsc(emptyLabel)+'</text>');
+  } else {
+    var sorted=points.slice().sort(function(a,b){return a.distanceM-b.distanceM;});
+    var pts=[];
+    for(i=0;i<sorted.length;i++)pts.push(sx(sorted[i].distanceM).toFixed(1)+','+sy(sorted[i].lossPct).toFixed(1));
+    out.push('<polyline points="'+pts.join(' ')+'" fill="none" stroke="#5cb2a2" stroke-width="2"/>');
+    for(i=0;i<sorted.length;i++){
+      p=sorted[i];
+      var c=p.lossPct<=5?'#8ec9a8':(p.lossPct<=20?'#d4b896':'#ff8a80');
+      var px=sx(p.distanceM), py=sy(p.lossPct);
+      out.push('<circle cx="'+px.toFixed(1)+'" cy="'+py.toFixed(1)+'" r="5" fill="'+c+'" stroke="#0b0e12" stroke-width="1.5"/>');
+      var ty=(py-9<yTop+6)?py+15:py-9;
+      out.push('<text x="'+px.toFixed(1)+'" y="'+ty.toFixed(1)+'" text-anchor="middle" fill="'+txCol+'" font-size="10">'+Math.round(p.lossPct)+'%</text>');
+    }
+  }
+  out.push('</svg>');
+  return out.join('');
+}
+function rtLoadPoints(){
+  rtPoints=[];
+  try{
+    var raw=localStorage.getItem('gogoRangePointsV1');
+    if(raw){var arr=JSON.parse(raw);if(Array.isArray(arr))rtPoints=arr;}
+  }catch(e){rtPoints=[];}
+}
+function rtStorePoints(){
+  try{localStorage.setItem('gogoRangePointsV1', JSON.stringify(rtPoints));}catch(e){}
+}
+function rtRenderSaveControls(){
+  var distEl=document.getElementById('rtDist');
+  if(!distEl)return;
+  var d=rtParseDistance(distEl.value);
+  var st=rtSt;
+  var btn=document.getElementById('rtSavePointBtn');
+  var hint=document.getElementById('rtSaveHint');
+  var okToSave = !rtBusyCmd && d!==null && rtFreshReady && st && st.complete===1 && st.resultId!==rtSavedForResultId && st.ok>=0 && !st.active;
+  if(btn)btn.disabled=!okToSave;
+  if(!hint)return;
+  if(okToSave){
+    hint.textContent=t('mRtReadyToSave');
+  }else if(d===null){
+    hint.textContent=t('mRtBadDist');
+  }else if(rtHintState==='saved'){
+    hint.textContent=t('mRtJustSaved');
+  }else if(rtHintState==='changed' || (!rtFreshReady && st && st.done>0 && !st.active)){
+    hint.textContent=t('mRtChangedDist');
+  }else{
+    hint.textContent=t('mRtFirst');
+  }
+}
+function rtRenderPoints(){
+  var wrap=document.getElementById('rtChartWrap');
+  if(wrap)wrap.innerHTML=rtChartSvg(rtPoints, t('mRtEmpty'));
+  var leg=document.getElementById('rtLegend');
+  if(leg)leg.textContent=t('mRtLegend');
+  var list=document.getElementById('rtPointList');
+  if(!list)return;
+  if(!rtPoints.length){list.innerHTML='';return;}
+  var rows='';
+  for(var i=0;i<rtPoints.length;i++){
+    var p=rtPoints[i];
+    var rttTxt=(p.rttMedianMs===null||p.rttMedianMs===undefined)?'—':(p.rttMedianMs+' мс');
+    var rssiTxt=(p.rssiDbm===null||p.rssiDbm===undefined)?'—':(p.rssiDbm+' dBm');
+    rows+='<div class="rt-point"><b>'+p.distanceM+' '+(lang==='ru'?'м':'m')+'</b> · '+rtEsc(p.conditions)+' · '+t('mRtLost')+' <b>'+p.lossPct+'%</b> · RTT '+rttTxt+' · RSSI '+rssiTxt+'</div>';
+  }
+  list.innerHTML=rows;
+}
+function rtRenderAll(){
+  var st=rtSt;
+  var active = !!(st && st.active);
+  var sBtn=document.getElementById('rtSingleBtn'), mBtn=document.getElementById('rtSeriesBtn'), stopB=document.getElementById('rtStopBtn');
+  if(sBtn)sBtn.disabled = active || rtBusyCmd || (st && st.canStart===0);
+  if(mBtn)mBtn.disabled = active || rtBusyCmd || (st && st.canStart===0);
+  if(stopB)stopB.disabled = !active;
+  var rh=document.getElementById('rtReadyHint');
+  if(rh){
+    if(st && st.canStart===0 && !active) rh.textContent=t('mRtNeedMode');
+    else rh.textContent='';
+  }
+  var sl=document.getElementById('rtStatusLine');
+  if(sl){
+    if(active){
+      if(st.total===1)sl.textContent=t('mRtRunSingle');
+      else sl.textContent=t('mRtRunSeries')+' '+(st.done+1)+t('mRtOf')+st.total+'…';
+    }else if(st && st.done>0){
+      sl.textContent=t('mRtDoneOk')+' '+st.ok+t('mRtOf')+st.total+' · '+t('mRtLost')+' '+st.lossPct+'%';
+    }else sl.textContent='';
+  }
+  var met=document.getElementById('rtMetrics');
+  if(met){
+    if(st && (st.done>0 || st.active)){
+      var hasOk=st.ok>0;
+      var h=kv(t('lRtLoss'), st.lossPct+'%');
+      h+=kv(t('lRtRtt'), hasOk?st.rttMed:'—');
+      if(hasOk && st.total>1)h+=kv('RTT min–max', st.rttMin+'–'+st.rttMax+' мс');
+      if(st.hasMetrics){
+        h+=kv(t('lRtRssi'), st.rssi+' dBm');
+        h+=kv(t('lRtSnr'), rtFmtSnr(st.snr)+' dB');
+        h+=kv(t('lRtGwRssi'), st.gwRssi+' dBm');
+        h+=kv(t('lRtGwSnr'), rtFmtSnr(st.gwSnr)+' dB');
+      }
+      met.innerHTML=h;
+    }else met.innerHTML='';
+  }
+  var rl=document.getElementById('rtReasonLine');
+  if(rl && st && !st.active){
+    if(st.reason==='button')rl.textContent=t('mRtStopBtn');
+    else if(st.reason==='stop')rl.textContent=t('mRtStopManual');
+    else if(st.reason==='timeout')rl.textContent=t('mRtStopTmo');
+    else rl.textContent='';
+  }
+  rtRenderSaveControls();
+  rtRenderPoints();
+}
+function rtApplyStatus(s){
+  if(!s || typeof s.active==='undefined' || typeof s.resultId==='undefined')return;
+  var wasActive = !!(rtSt && rtSt.active);
+  rtSt=s;
+  if(rtAwaiting && !s.active && s.resultId!==rtWatchResultId){
+    rtAwaiting=false;
+    rtPollFails=0;
+    if(s.complete===1 && s.resultId!==rtSavedForResultId){
+      rtFreshReady=true;
+      rtHintState='ready';
+    }else{
+      rtFreshReady=false;
+      rtHintState='first';
+    }
+  }else if(wasActive && !s.active && s.complete!==1){
+    rtFreshReady=false;
+  }
+}
+function rtStopPolling(){rtPolling=false;}
+function rtSchedulePoll(ms){
+  if(!rtPolling)return;
+  setTimeout(function(){rtPollOnce();}, ms);
+}
+async function rtPollOnce(){
+  if(!rtPolling)return;
+  try{
+    var r=await fetch('/api/rangetest');
+    var s=await r.json();
+    rtApplyStatus(s);
+    rtPollFails=0;
+    rtRenderAll();
+    if((rtSt && rtSt.active) || rtAwaiting){rtSchedulePoll(450);}
+    else{rtPolling=false;}
+  }catch(e){
+    rtPollFails++;
+    if(rtPollFails<8){rtSchedulePoll(600);}
+    else{
+      rtPolling=false; rtAwaiting=false; rtFreshReady=false;
+      var sl=document.getElementById('rtStatusLine');
+      if(sl)sl.textContent=t('mRtNetErr');
+      rtRenderSaveControls();
+    }
+  }
+}
+function rtKickPoll(){
+  if(!rtPolling){rtPolling=true;rtPollFails=0;rtPollOnce();}
+}
+async function rtStart(kind){
+  if(rtBusyCmd)return;
+  rtBusyCmd=true;
+  var sl=document.getElementById('rtStatusLine');
+  if(sl)sl.textContent=t('mRtRunSingle');
+  try{
+    var r=await fetch('/api/rangetest?action='+encodeURIComponent(kind),{method:'POST'});
+    var j=await r.json().catch(function(){return {};});
+    if(r.ok && j.ok){
+      rtWatchResultId=(rtSt&&typeof rtSt.resultId!=='undefined')?rtSt.resultId:0;
+      rtAwaiting=true;
+      rtFreshReady=false;
+      rtHintState='running';
+      rtBusyCmd=false;
+      rtRenderAll();
+      rtKickPoll();
+      return;
+    }
+    if(sl)sl.textContent=t('mRtNeedMode');
+  }catch(e){
+    if(sl)sl.textContent=t('mRtNetErr');
+  }
+  rtBusyCmd=false;
+  rtRenderAll();
+}
+async function rtStop(){
+  try{await fetch('/api/rangetest?action=stop',{method:'POST'});}catch(e){}
+  rtAwaiting=false;
+  rtFreshReady=false;
+  rtKickPoll();
+}
+function rtOnDistInput(){rtFreshReady=false;rtHintState=(rtSt&&rtSt.done>0)?'changed':'first';rtRenderSaveControls();}
+function rtSavePoint(){
+  var dist=rtParseDistance(document.getElementById('rtDist').value);
+  var st=rtSt;
+  if(dist===null || !rtFreshReady || !st || st.complete!==1 || st.resultId===rtSavedForResultId)return;
+  var condEl=document.getElementById('rtCond');
+  var code=condEl?condEl.value:'los';
+  var okN=st.ok;
+  var p={
+    distanceM:dist,
+    conditionsCode:code,
+    conditions:rtConditionLabel(code),
+    lossPct:Math.round(st.lossPct*10)/10,
+    rttMedianMs:(okN>0?st.rttMed:null),
+    rssiDbm:(okN>0 && st.hasMetrics)?st.rssi:null,
+    snrDb:(okN>0 && st.hasMetrics)?Math.round(st.snr*10)/10:null,
+    time:new Date().toISOString()
+  };
+  rtPoints.push(p);
+  rtStorePoints();
+  rtSavedForResultId=st.resultId;
+  rtFreshReady=false;
+  rtHintState='saved';
+  rtRenderAll();
+}
+function rtClearPoints(){
+  if(!confirm(t('mRtClearConfirm')))return;
+  rtPoints=[];
+  rtStorePoints();
+  rtRenderPoints();
+}
+function rtDownload(kind){
+  var fw=rtFwVer||'';
+  try{var stTxt=document.getElementById('devline').textContent||'';if(!fw){var m=stTxt.match(/v\d+\.\d+(?:-[A-Za-z0-9]+)?/);if(m)fw=m[0];}}catch(e){}
+  var note=t('noteRtExport');
+  var isJson=(kind==='json');
+  var content=isJson?rtBuildJsonExport(rtPoints, fw, note):rtBuildCsvExport(rtPoints, fw, note);
+  var mime=isJson?'application/json;charset=utf-8':'text/csv;charset=utf-8';
+  var name='gogo-range-'+rtDateStamp()+'.'+(isJson?'json':'csv');
+  var blob=new Blob([content],{type:mime});
+  var url=URL.createObjectURL(blob);
+  var a=document.createElement('a');
+  a.href=url;a.download=name;a.rel='noopener';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(function(){try{URL.revokeObjectURL(url);if(a.parentNode)a.parentNode.removeChild(a);}catch(e){}},500);
+}
+function rtDateStamp(){
+  var d=new Date();
+  function p2(n){return (n<10?'0':'')+n;}
+  return d.getFullYear()+p2(d.getMonth()+1)+p2(d.getDate())+'-'+p2(d.getHours())+p2(d.getMinutes());
+}
+function openRangeTab(){
+  var bs=document.querySelectorAll('.tabs button');
+  if(bs&&bs.length>2)tab(2,bs[2]);
+  rtRenderAll();
+  rtKickPoll();
+}
+function rtInit(){
+  try{
+    rtLoadPoints();
+    var b=document.getElementById('rtDist');
+    if(b)b.addEventListener('input',rtOnDistInput);
+    rtRenderAll();
+    rtKickPoll();
+  }catch(e){}
+}
+
+loadCfg();poll();setInterval(poll,2000);rtInit();
 </script></body></html>)rawliteral";
