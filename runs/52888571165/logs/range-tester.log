@@ -1,0 +1,85 @@
+range-tester metrics:
+{
+  "pass": true,
+  "problems": [],
+  "probesLoss0": 1000,
+  "repliesLoss0": 1000,
+  "probesLoss20": 1000,
+  "repliesLoss20": 632,
+  "loss20RoundTripLossPct": 36.8,
+  "rttLoss0MedianMs": 97,
+  "rttLoss0MinMaxMs": [
+    97,
+    107
+  ],
+  "rttSingleMs": 97,
+  "rssiSnrSingleSample": {
+    "ok": 1,
+    "rssi": -61,
+    "snr": 10.25,
+    "gwRssi": -73,
+    "gwSnr": 6.5
+  },
+  "serviceOnlySocketUdpDatagrams": 0,
+  "serviceOnlyGatewayGoPanicOnSocket": [
+    0,
+    0
+  ],
+  "pythonStrictCapture": {
+    "socketDatagramsLines": 4,
+    "strictOk": 4,
+    "strictInvalid": 0,
+    "deliberateCombatGoParsed": 3,
+    "deliberateCombatPanicParsed": 1,
+    "allServiceOnlyUdpZero": true
+  },
+  "dedupeCombat": {
+    "goAfterFirst7001": 1,
+    "goAfterTesterSeriesAndInjected": 1,
+    "goAfterNext7002": 2,
+    "goAfterDuplicate7002AndOld7001": 2,
+    "panicTotal": 0
+  },
+  "buttonPriority": {
+    "go": {
+      "activeAfterOneLoopPass": 0,
+      "probeTxAtStop": 3,
+      "probeTxAfterStop": 3,
+      "reason": "button",
+      "remoteGoTxCount": 3,
+      "gatewayGo": 1,
+      "gatewayPanic": 0
+    },
+    "panicHold": {
+      "screenBeforeHold": 2,
+      "activeAfterOneLoopPass": 0,
+      "gatewayGo": 0,
+      "gatewayPanic": 1
+    }
+  },
+  "timeoutAndRollover": {
+    "loss100SeriesCompletedAlone": 1,
+    "done": 20,
+    "ok": 0,
+    "lossPct": 100,
+    "serviceTxExtraIdleAfterFinish": 0,
+    "millisWrapStartHex": "0xFFFFFF80",
+    "predicateNotExpiredBeforeLimit": 0,
+    "predicateNoProgressExpiredAcrossWrap": 1,
+    "predicateSessionExpiredAcrossWrap": 1,
+    "gatewayGo": 0,
+    "gatewayPanic": 0
+  },
+  "idleAndMemory": {
+    "idleWindowMs": 60000,
+    "idleServiceProbeTx": 0,
+    "idleServiceAckTx": 0,
+    "liveStringBytesDeltaIdleRemote": 0,
+    "liveStringBytesDeltaIdleGateway": 0,
+    "afterTenSeriesProbesRun": 200,
+    "afterTenSeriesRepliesOk": 200,
+    "liveStringBytesDeltaAfterTestsRemote": 0,
+    "liveStringBytesDeltaAfterTestsGateway": 0
+  }
+}
+OK - range tester host checks passed (0% loss: 1000/1000 replies, 20% loss: 632/1000 replies, 0 /go and 0 /panic during service phases on real socket, strict Python OSC parser verified 4 combat-control socket datagrams, button stops tester in 1 loop pass, idle service TX = 0, String heap delta = 0).

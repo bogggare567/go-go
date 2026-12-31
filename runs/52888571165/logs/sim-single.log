@@ -1,0 +1,4 @@
+wrote /tmp/sim-ci/sim-single.json
+after totals: {'scenarioProcesses': 20, 'processesNonZeroExit': 0, 'sanitizerErrorLines': 0, 'sanitizerClean': True, 'allOscPythonVerified': True}
+  button false/missed: 0 7 lora15 del/dup: 99.95 0.0 burst15: 100.0 oled defects: 0
+  stressWeb 60/600 30min lost/dup/maxLat/maxAdv: 2 0 361.0 45

@@ -150,7 +150,7 @@
       },
       "_run": {
         "rc": 0,
-        "wallSec": 0.011,
+        "wallSec": 0.016,
         "sanitizerErrors": 0,
         "sanitizerStderrTail": []
       }
@@ -888,7 +888,7 @@
       },
       "_run": {
         "rc": 0,
-        "wallSec": 0.069,
+        "wallSec": 0.098,
         "sanitizerErrors": 0,
         "sanitizerStderrTail": []
       },
@@ -900,7 +900,7 @@
         "stuckState": false,
         "_run": {
           "rc": 0,
-          "wallSec": 0.058,
+          "wallSec": 0.073,
           "sanitizerErrors": 0,
           "sanitizerStderrTail": []
         }
@@ -922,7 +922,7 @@
       "sanitizerClean": true,
       "_run": {
         "rc": 0,
-        "wallSec": 0.05,
+        "wallSec": 0.064,
         "sanitizerErrors": 0,
         "sanitizerStderrTail": []
       }
@@ -999,11 +999,11 @@
       "attributionModel": "causal disjoint intervals [physical release of press k, physical release of press k+1) in uint32 wrap-safe virtual time; UDP datagrams drained and counted after every loop() pass (no 50000-entry udpLog cap truncation)",
       "restarts": 0,
       "deepSleepEntries": 0,
-      "rssStartKb": 18416,
-      "rssEndKb": 25596,
-      "rssDeltaKb": 7180,
-      "rssTrimmedEndKb": 25620,
-      "rssTrimmedDeltaKb": 7204,
+      "rssStartKb": 18952,
+      "rssEndKb": 26136,
+      "rssDeltaKb": 7184,
+      "rssTrimmedEndKb": 26160,
+      "rssTrimmedDeltaKb": 7208,
       "liveStringObjectsStart": 0,
       "liveStringObjectsEnd": 0,
       "liveStringObjectsDelta": 0,
@@ -1014,7 +1014,7 @@
       "sanitizerClean": true,
       "_run": {
         "rc": 0,
-        "wallSec": 0.388,
+        "wallSec": 0.442,
         "sanitizerErrors": 0,
         "sanitizerStderrTail": []
       }
@@ -1078,11 +1078,11 @@
       "attributionModel": "causal disjoint intervals [physical release of press k, physical release of press k+1) in uint32 wrap-safe virtual time; UDP datagrams drained and counted after every loop() pass (no 50000-entry udpLog cap truncation)",
       "restarts": 0,
       "deepSleepEntries": 0,
-      "rssStartKb": 18284,
-      "rssEndKb": 25408,
-      "rssDeltaKb": 7124,
-      "rssTrimmedEndKb": 25432,
-      "rssTrimmedDeltaKb": 7148,
+      "rssStartKb": 18964,
+      "rssEndKb": 26036,
+      "rssDeltaKb": 7072,
+      "rssTrimmedEndKb": 26056,
+      "rssTrimmedDeltaKb": 7092,
       "liveStringObjectsStart": 0,
       "liveStringObjectsEnd": 0,
       "liveStringObjectsDelta": 0,
@@ -1093,7 +1093,7 @@
       "sanitizerClean": true,
       "_run": {
         "rc": 0,
-        "wallSec": 0.424,
+        "wallSec": 0.486,
         "sanitizerErrors": 0,
         "sanitizerStderrTail": []
       }
@@ -1236,11 +1236,11 @@
       "attributionModel": "causal disjoint intervals [physical release of press k, physical release of press k+1) in uint32 wrap-safe virtual time; UDP datagrams drained and counted after every loop() pass (no 50000-entry udpLog cap truncation)",
       "restarts": 0,
       "deepSleepEntries": 0,
-      "rssStartKb": 18140,
-      "rssEndKb": 24784,
-      "rssDeltaKb": 6644,
-      "rssTrimmedEndKb": 24808,
-      "rssTrimmedDeltaKb": 6668,
+      "rssStartKb": 18716,
+      "rssEndKb": 25368,
+      "rssDeltaKb": 6652,
+      "rssTrimmedEndKb": 25392,
+      "rssTrimmedDeltaKb": 6676,
       "liveStringObjectsStart": 0,
       "liveStringObjectsEnd": 0,
       "liveStringObjectsDelta": 0,
@@ -1251,26 +1251,26 @@
       "sanitizerClean": true,
       "_run": {
         "rc": 0,
-        "wallSec": 0.188,
+        "wallSec": 0.223,
         "sanitizerErrors": 0,
         "sanitizerStderrTail": []
       }
     },
     "fuzz": {
       "fuzzSequences": 2000,
-      "loopIterations": 2834932,
-      "rawRandomByteFrames": 154518,
-      "structuredFrames": 287168,
-      "validCrcFrames": 201032,
-      "totalBytesInjectedToRadioFifo": 7402433,
-      "hidKeyDownReports": 1577,
+      "loopIterations": 2834044,
+      "rawRandomByteFrames": 154246,
+      "structuredFrames": 287075,
+      "validCrcFrames": 200773,
+      "totalBytesInjectedToRadioFifo": 7397187,
+      "hidKeyDownReports": 1635,
       "factoryResetRestarts": 0,
       "deepSleepEntries": 0,
       "asanUbsanErrors": 0,
       "sanitizerClean": true,
       "_run": {
         "rc": 0,
-        "wallSec": 4.059,
+        "wallSec": 4.814,
         "sanitizerErrors": 0,
         "sanitizerStderrTail": []
       }
@@ -1292,7 +1292,7 @@
       "_run": {
         "name": "oled",
         "rc": 0,
-        "wallSec": 0.017,
+        "wallSec": 0.025,
         "sanitizerErrors": 0
       }
     },
