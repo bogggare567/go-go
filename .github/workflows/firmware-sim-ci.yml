@@ -102,23 +102,33 @@ jobs:
         if: always()
         run: |
           python3 scripts/ci/pack_candidate.py --ci-out ci-out --raw-dir ci-out/raw-build --build-path /tmp/sketch-build-cache
+          rm -rf ci-out/raw-build
 
       - name: Publish sim outputs to ci-results-go-go
         if: always()
         env:
-          GIT_CONFIG_COUNT: '1'
-          GIT_CONFIG_KEY_0: http.https://github.com/.extraheader
-          GIT_CONFIG_VALUE_0: "AUTHORIZATION: bearer ${{ secrets.GITHUB_TOKEN }}"
-          GIT_TERMINAL_PROMPT: '0'
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          AUTH_B64=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)
+          export GIT_CONFIG_COUNT='1'
+          export GIT_CONFIG_KEY_0='http.https://github.com/.extraheader'
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${AUTH_B64}"
+          export GIT_TERMINAL_PROMPT='0'
+
           REMOTE="https://github.com/${GITHUB_REPOSITORY}.git"
           WORK="/tmp/ci-results-branch"
           rm -rf "$WORK"
-          if git clone --depth 1 --branch ci-results-go-go "$REMOTE" "$WORK"; then
+          set +e
+          git clone --depth 1 --branch ci-results-go-go "$REMOTE" "$WORK" > /tmp/publish-clone.log 2>&1
+          clone_rc=$?
+          set -e
+          if [ "$clone_rc" -eq 0 ]; then
             echo "Cloned existing ci-results-go-go branch"
           else
-            echo "ci-results-go-go branch not found, creating orphan branch"
+            echo "ci-results-go-go branch not cloned (rc=$clone_rc); creating orphan branch locally"
+            cat /tmp/publish-clone.log
+            rm -rf "$WORK"
             mkdir -p "$WORK"
             git -C "$WORK" init
             git -C "$WORK" remote add origin "$REMOTE"
@@ -140,9 +150,10 @@ jobs:
           fi
           git -C "$WORK" commit -m "Publish firmware-sim-ci outputs for run ${{ github.run_id }}"
           set +e
-          git -C "$WORK" push origin HEAD:ci-results-go-go
+          git -C "$WORK" push origin HEAD:ci-results-go-go > /tmp/publish-push.log 2>&1
           rc=$?
           set -e
+          cat /tmp/publish-push.log
           if [ "$rc" -ne 0 ]; then
             echo "PUBLISH_TO_RESULTS_BRANCH_FAILED rc=$rc"
             exit 1
