@@ -14,7 +14,7 @@ POSTLOG="$WORK/post-$TAG.json"
 PORTFILE="$WORK/port-$TAG.txt"
 rm -f "$PORTFILE"
 
-python3 "$SIM_DIR/mock_web_panel.py" --html "$HTML" --css "$WORK/font.css" --post-log "$POSTLOG" --port-file "$PORTFILE" &
+python3 "$SIM_DIR/mock_web_panel.py" --config "$REPO/config.h" --html "$HTML" --css "$WORK/font.css" --post-log "$POSTLOG" --port-file "$PORTFILE" &
 MPID=$!
 cleanup() {
   kill "$MPID" 2>/dev/null || true

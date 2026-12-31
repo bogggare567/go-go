@@ -183,13 +183,13 @@ int main(int argc, char** argv) {
   check("config.h exists and defines GOGO_VERSION", cfg.find("#define GOGO_VERSION \"") != std::string::npos);
   size_t vp = cfg.find("#define GOGO_VERSION \"");
   std::string codeVer = vp == std::string::npos ? "" : cfg.substr(vp + 22, cfg.find('"', vp + 22) - (vp + 22));
-  check("config.h GOGO_VERSION is v16.20 and DEBUG_SERIAL is 0",
-        codeVer == "v16.20" && cfg.find("#define DEBUG_SERIAL 0") != std::string::npos);
+  check("config.h GOGO_VERSION is v16.21-rc1 and DEBUG_SERIAL is 0",
+        codeVer == "v16.21-rc1" && cfg.find("#define DEBUG_SERIAL 0") != std::string::npos);
   char manifestVer[64] = {0};
   check("firmware/version.json is non-empty and version parses",
         !verJsonRaw.empty() && gogo::jsonGetString(verJsonRaw.c_str(), "version", manifestVer, sizeof(manifestVer)));
   std::printf("       code GOGO_VERSION = '%s', manifest version = '%s'\n", codeVer.c_str(), manifestVer);
-  check("version.json version matches config.h GOGO_VERSION", !codeVer.empty() && codeVer == manifestVer);
+  check("version.json keeps stable v16.20 and differs from candidate GOGO_VERSION", manifestVer == std::string("v16.20") && !codeVer.empty() && codeVer != manifestVer);
   char notesBuf[1024];
   check("version.json notes is non-empty honest string",
         gogo::jsonGetString(verJsonRaw.c_str(), "notes", notesBuf, sizeof(notesBuf)) && std::strlen(notesBuf) > 20 &&
@@ -220,7 +220,7 @@ int main(int argc, char** argv) {
   char compactVer[64] = {0};
   check("real version.json re-serialized compact (no spaces) also parses",
         gogo::jsonGetString(compact.c_str(), "version", compactVer, sizeof(compactVer)) &&
-        std::strcmp(compactVer, codeVer.c_str()) == 0);
+        std::strcmp(compactVer, manifestVer) == 0);
 
   const std::string bin = readFile(root + "/firmware/go-go.bin");
   unsigned long manifestSize = 0;

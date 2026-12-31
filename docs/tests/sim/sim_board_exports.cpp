@@ -132,6 +132,10 @@ static void boardInitScenarioMode(int mode, int outMode, int linkReady) {
   currentMenuIndex = 0;
   menuScroll = 0;
 
+  simRt().webLoopHook = nullptr;
+  simRt().webLoopHookTag = nullptr;
+  simRt().pinWaveFn = nullptr;
+  simRt().pinWaveTag = nullptr;
   simRt().udpLog.clear();
   simRt().udpPacketsSent = 0;
   simRt().udpSendFailures = 0;
@@ -580,6 +584,10 @@ static void boardGetDet(int idx, SimDetEvent* out) {
   *out = simRt().detEvents[idx];
 }
 static void boardClearDet(void) { simRt().detEvents.clear(); }
+static void boardSetWebLoopHook(void (*fn)(void*), void* tag) { simRt().webLoopHook = fn; simRt().webLoopHookTag = tag; }
+static void boardSetButtonWaveHook(int (*fn)(uint32_t, void*), void* tag) { simRt().pinWaveFn = fn; simRt().pinWaveTag = tag; }
+static long boardGetLiveStringCount(void) { return simRt().liveStringObjects; }
+static long long boardGetLiveStringBytes(void) { return simRt().liveStringHeapBytes; }
 
 extern "C" SimBoardApi* getSimApi(void) {
   static SimBoardApi api = {
@@ -616,7 +624,11 @@ extern "C" SimBoardApi* getSimApi(void) {
     boardDrawOledScenario,
     boardDetCount,
     boardGetDet,
-    boardClearDet
+    boardClearDet,
+    boardSetWebLoopHook,
+    boardSetButtonWaveHook,
+    boardGetLiveStringCount,
+    boardGetLiveStringBytes
   };
   return &api;
 }

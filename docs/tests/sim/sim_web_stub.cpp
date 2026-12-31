@@ -7,7 +7,7 @@
 
 static bool s_webApActive = false;
 
-void webLoop() {}
+void webLoop() { if (simRt().webLoopHook) simRt().webLoopHook(simRt().webLoopHookTag); }
 void startWebSetup() { s_webApActive = true; }
 void stopWebSetup() { s_webApActive = false; }
 bool webApActive() { return s_webApActive; }

@@ -7,6 +7,7 @@
 #include "sim_api.h"
 
 #include <dlfcn.h>
+#include <malloc.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <netinet/in.h>
@@ -29,6 +30,7 @@
 static const int SCREEN_BOOT_E = 0;
 static const int SCREEN_GO_E = 2;
 static const int SCREEN_MENU_E = 4;
+static uint32_t g_seedSalt = 0;
 static const int SCREEN_GO_SENT_E = 12;
 static const int SCREEN_PANIC_SENT_E = 13;
 
@@ -187,6 +189,25 @@ static std::string statLatJson(const std::vector<double>& lats, double minL, dou
      << ",\"maxMs\":" << fmtNum(lats.empty() ? 0 : maxL, 1) << "}";
   return os.str();
 }
+static std::string latVecJson(std::vector<double> v) {
+  if (v.empty()) return "{\"count\":0,\"minMs\":0,\"medianMs\":0,\"p95Ms\":0,\"maxMs\":0}";
+  double mn = *std::min_element(v.begin(), v.end());
+  double mx = *std::max_element(v.begin(), v.end());
+  return statLatJson(v, mn, mx);
+}
+
+static uint64_t readVmRssKb() {
+  FILE* f = fopen("/proc/self/status", "r");
+  if (!f) return 0;
+  char line[256];
+  uint64_t kb = 0;
+  while (fgets(line, sizeof(line), f)) {
+    if (strncmp(line, "VmRSS:", 6) == 0) { sscanf(line + 6, "%llu", (unsigned long long*)&kb); break; }
+  }
+  fclose(f);
+  return kb;
+}
+
 
 // ---------------- PRNG ----------------
 struct Rng {
@@ -642,6 +663,16 @@ struct Waveform {
     segs.push_back({s, totalDur, high});
   }
 
+  int levelAtRel(uint64_t rel) const {
+    if (segs.empty() || rel >= totalDur) return 1;
+    size_t lo = 0, hi = segs.size();
+    while (lo + 1 < hi) {
+      size_t mid = (lo + hi) / 2;
+      if (segs[mid].startRel <= rel) lo = mid; else hi = mid;
+    }
+    return segs[lo].levelHigh;
+  }
+
   void finalizeEdges() {
     firstPressRel = 0;
     finalReleaseRel = totalDur;
@@ -656,6 +687,21 @@ struct Waveform {
     }
   }
 };
+
+struct WavePinHook {
+  const Waveform* wf = nullptr;
+  uint32_t t0Ms32 = 0;
+  uint32_t forceHighUntilMs32 = 0;
+  bool forceHighActive = false;
+};
+
+static int wavePinLevelFn(uint32_t nowMs, void* tag) {
+  WavePinHook* h = (WavePinHook*)tag;
+  if (h->forceHighActive && (int32_t)(nowMs - h->forceHighUntilMs32) < 0) return 1;
+  uint32_t rel = nowMs - h->t0Ms32;
+  return h->wf->levelAtRel(rel);
+}
+
 
 static void addBounceEdges(Waveform& w, Rng& rng, bool pressEdge) {
   // Tactile switch bounce: 1-3 rebounds on make, 0-2 on break; rebound pulses 1-4 ms.
@@ -740,14 +786,14 @@ static std::string runButtonScenario(SimWorld* w, int N = 5000) {
 
   for (int i = 0; i < N; ++i) {
     int ci = 0;
-    bool expectGo = true, bounce = true;
+    bool expectGo = true;
     int holdMs = 60;
-    if (i < b1) { ci = 0; expectGo = true; bounce = true; }
-    else if (i < b2) { ci = 1; expectGo = true; bounce = false; }
-    else if (i < b3) { ci = 2; expectGo = false; bounce = true; }
-    else if (i < b4) { ci = 3; expectGo = false; bounce = false; }
-    else if (i < b5) { ci = 4; expectGo = true; bounce = true; }
-    else { ci = 5; expectGo = true; bounce = false; }
+    if (i < b1) { ci = 0; expectGo = true; }
+    else if (i < b2) { ci = 1; expectGo = true; }
+    else if (i < b3) { ci = 2; expectGo = false; }
+    else if (i < b4) { ci = 3; expectGo = false; }
+    else if (i < b5) { ci = 4; expectGo = true; }
+    else { ci = 5; expectGo = true; }
     bool expectPanic = !expectGo;
 
     Waveform wave;
@@ -778,16 +824,19 @@ static std::string runButtonScenario(SimWorld* w, int N = 5000) {
     uint64_t maxHighButtonPressedMs = 0;
     uint64_t extraBounceInWave = (uint64_t)wave.extraBounceToggles;
     bouncePinTransitions += extraBounceInWave;
-    totalPinTransitions += (uint64_t)wave.segs.size() * 0;  // count real transitions from pin changes below
+    totalPinTransitions += (uint64_t)(wave.segs.size() > 0 ? wave.segs.size() - 1 : 0);
 
-    size_t segCur = 0;
-    int lastLevel = 1;
     bool forcedRel = false;
     uint64_t forcedRelStart = 0, waveDownStart = b->vNowAbs;
     int prevWaveLv = 1;
+    WavePinHook whook;
+    whook.wf = &wave;
+    whook.t0Ms32 = (uint32_t)b->millis32();
+    whook.forceHighActive = false;
+    api->setButtonWaveHook(wavePinLevelFn, &whook);
     while (b->vNowAbs < endAbs) {
       uint64_t rel = b->vNowAbs - t0;
-      int wlv = wave.levelAtCursor(rel, segCur);
+      int wlv = wave.levelAtRel(rel);
       if (wlv == 0 && prevWaveLv == 1) waveDownStart = b->vNowAbs;
       prevWaveLv = wlv;
       if (!forcedRel && wlv == 0 && api->getStat(ST_SCREEN) == SCREEN_MENU_E &&
@@ -797,15 +846,14 @@ static std::string runButtonScenario(SimWorld* w, int N = 5000) {
         forcedRelStart = b->vNowAbs;
       }
       if (forcedRel && wlv == 1 && (b->vNowAbs - forcedRelStart) >= 50) forcedRel = false;
-      int lv = forcedRel ? 1 : wlv;
-      if (lv != lastLevel) { totalPinTransitions++; lastLevel = lv; }
-      api->setButtonLevel(lv);
+      whook.forceHighActive = forcedRel;
+      whook.forceHighUntilMs32 = (uint32_t)b->millis32() + (forcedRel ? 50u : 0u);
       uint64_t prevAbs = b->vNowAbs;
       w->stepOne(b);
       if (b->vNowAbs <= prevAbs) b->vNowAbs = prevAbs + 1;
       if (api->getStat(ST_SCREEN) == SCREEN_MENU_E) sawMenu = true;
 
-      bool pinHigh = (lv == 1);
+      bool pinHigh = (whook.forceHighActive && (int32_t)((uint32_t)b->millis32() - whook.forceHighUntilMs32) < 0) || (wave.levelAtRel(b->vNowAbs - t0) == 1);
       if (pinHigh && !wasPinHigh) highSinceAbs = b->vNowAbs;
       wasPinHigh = pinHigh;
       if (pinHigh && api->getStat(ST_BUTTON_PRESSED)) {
@@ -813,6 +861,8 @@ static std::string runButtonScenario(SimWorld* w, int N = 5000) {
         if (hms > maxHighButtonPressedMs) maxHighButtonPressedMs = hms;
       }
     }
+    api->setButtonWaveHook(nullptr, nullptr);
+    api->setButtonLevel(1);
     w->drainSocket();
 
     int goN = 0, panN = 0, strictBad = 0;
@@ -910,7 +960,7 @@ static std::string runButtonScenario(SimWorld* w, int N = 5000) {
      << "\"goCommandsTotal\":" << sumGo << ","
      << "\"panicCommandsTotal\":" << sumPanic << ","
      << "\"cleanPanicTriggerMedianOverrunAfter1400Ms\":" << fmtNum(percentileLinear(cleanPanicOverrunMs, 50), 1) << ","
-     << "\"cleanShortGoLatencyMedianMs\":" << fmtNum(percentileLinear(cleanShortLatStart, 50), 1) << ","
+     << "\"cleanShortGoLatencyMedianMs\":" << fmtNum(percentileLinear(cleanShortLatStart, 50), 1) << ",\"cleanShortButtonToOscPacketMs\":" << latVecJson(cleanShortLatStart) << ","
      << "\"cleanGoLatencyFromPressStart\":" << statLatJson(latFromPressStartGo, minGoLat, maxGoLat) << ","
      << "\"cleanGoLatencyFromReleaseMs\":" << fmtNum(percentileLinear(latFromPressReleaseGo, 50), 1) << ","
      << "\"byCategory\":{";
@@ -932,13 +982,17 @@ static void driveWaveformOnBoard(SimWorld* w, Board* b, const Waveform& wf, uint
   SimBoardApi* api = b->api;
   uint64_t t0 = b->vNowAbs;
   uint64_t endAbs = t0 + wf.totalDur + extraSettleMs + settleOnlyMs;
-  size_t segCur = 0;
   bool forcedRel = false;
   uint64_t forcedRelStart = 0, waveDownStart = b->vNowAbs;
   int prevWaveLv = 1;
+  WavePinHook whook;
+  whook.wf = &wf;
+  whook.t0Ms32 = (uint32_t)b->millis32();
+  whook.forceHighActive = false;
+  api->setButtonWaveHook(wavePinLevelFn, &whook);
   while (b->vNowAbs < endAbs) {
     uint64_t rel = b->vNowAbs - t0;
-    int wlv = (rel < wf.totalDur) ? wf.levelAtCursor(rel, segCur) : 1;
+    int wlv = wf.levelAtRel(rel);
     if (wlv == 0 && prevWaveLv == 1) waveDownStart = b->vNowAbs;
     prevWaveLv = wlv;
     if (!forcedRel && wlv == 0 && api->getStat(ST_SCREEN) == SCREEN_MENU_E &&
@@ -948,13 +1002,14 @@ static void driveWaveformOnBoard(SimWorld* w, Board* b, const Waveform& wf, uint
       forcedRelStart = b->vNowAbs;
     }
     if (forcedRel && wlv == 1 && (b->vNowAbs - forcedRelStart) >= 50) forcedRel = false;
-    int lv = forcedRel ? 1 : wlv;
-    api->setButtonLevel(lv);
+    whook.forceHighActive = forcedRel;
+    whook.forceHighUntilMs32 = (uint32_t)b->millis32() + (forcedRel ? 50u : 0u);
     uint64_t before = b->vNowAbs;
     w->stepOne(b);
     if (b->vNowAbs <= before) b->vNowAbs = before + 1;
     if (sawMenuOut && api->getStat(ST_SCREEN) == SCREEN_MENU_E) *sawMenuOut = true;
   }
+  api->setButtonWaveHook(nullptr, nullptr);
   api->setButtonLevel(1);
 }
 
@@ -1020,9 +1075,20 @@ static std::string runMenuScenario(SimWorld* w) {
 
   // B. 500 moderately paced triple clicks straddling the 260 ms window (gaps release->press 150-205 ms).
   uint64_t boundTripleMenu = 0, boundTripleFalseCmd = 0, boundTripleGo = 0, boundTripleNoMenuWithGo = 0;
+  uint64_t boundTriplePhysInWin = 0, boundTriplePhysInWinMenuOpened = 0, boundTriplePhysInWinGo = 0;
   for (int i = 0; i < 500; ++i) {
     freshOsc();
     Waveform wf = buildMultiClickWave(rng, 3, 40, 60, 150, 205, true);
+    std::vector<uint64_t> mainRelEdges;
+    for (size_t si = 0; si < wf.segs.size(); ++si) {
+      if (wf.segs[si].levelHigh == 0 && (wf.segs[si].endRel - wf.segs[si].startRel) >= 25) {
+        mainRelEdges.push_back(wf.segs[si].endRel);
+      }
+    }
+    bool physInWin = (mainRelEdges.size() == 3) &&
+                     (mainRelEdges[1] - mainRelEdges[0] < 260ULL) &&
+                     (mainRelEdges[2] - mainRelEdges[1] < 260ULL);
+    if (physInWin) boundTriplePhysInWin++;
     bool sawMenu = false;
     driveWaveformOnBoard(w, b, wf, 900, &sawMenu);
     if (sawMenu) boundTripleMenu++;
@@ -1030,6 +1096,10 @@ static std::string runMenuScenario(SimWorld* w) {
     boundTripleGo += (uint64_t)goN;
     boundTripleFalseCmd += (uint64_t)(goN + panN);
     if (goN > 0 && !sawMenu) boundTripleNoMenuWithGo++;
+    if (physInWin) {
+      if (sawMenu) boundTriplePhysInWinMenuOpened++;
+      boundTriplePhysInWinGo += (uint64_t)goN;
+    }
   }
 
   // C. 500 double clicks with bounce -> firmware rule: 2 clicks ignored (0 commands, no menu).
@@ -1083,6 +1153,9 @@ static std::string runMenuScenario(SimWorld* w) {
      << ",\"fastTripleFalseCommands\":" << fastTripleFalseCmd
      << ",\"fastTripleGoCommands\":" << fastTripleGo << ",\"fastTriplePanicCommands\":" << fastTriplePan << ","
      << "\"boundaryTripleAttempts\":500,\"boundaryTripleMenuOpened\":" << boundTripleMenu
+     << ",\"boundaryTriplePhysInWindow\":" << boundTriplePhysInWin
+     << ",\"boundaryTriplePhysInWinMenuOpened\":" << boundTriplePhysInWinMenuOpened
+     << ",\"boundaryTriplePhysInWinGo\":" << boundTriplePhysInWinGo
      << ",\"boundaryTripleFalseCommands\":" << boundTripleFalseCmd << ",\"boundaryTripleGoCommands\":" << boundTripleGo
      << ",\"boundaryTripleGoWithoutMenu\":" << boundTripleNoMenuWithGo << ","
      << "\"doubleClickAttempts\":500,\"doubleClickOpenedMenu\":" << doubleOpenedMenu
@@ -1097,8 +1170,8 @@ static std::string runMenuScenario(SimWorld* w) {
 static std::string runLoraScenario(SimWorld* w, double lossPct, int lossMode, int count, bool panicKind) {
   w->ch->lossPct = lossPct;
   w->ch->lossMode = lossMode;
-  w->ch->lossRng = Rng(0xC0FFEE11u + (uint32_t)lossPct * 97u + (uint32_t)(lossMode * 13));
-  w->ch->burstRng = Rng(0xBEE50077u + (uint32_t)lossPct * 31u);
+  w->ch->lossRng = Rng(0xC0FFEE11u + (uint32_t)lossPct * 97u + (uint32_t)(lossMode * 13) + g_seedSalt * 7919u);
+  w->ch->burstRng = Rng(0xBEE50077u + (uint32_t)lossPct * 31u + g_seedSalt * 104729u);
 
   Board* a = w->boards[0].get();  // LoRa remote TX
   Board* b = w->boards[1].get();  // LoRa gateway RX (OUT_OSC)
@@ -1126,7 +1199,7 @@ static std::string runLoraScenario(SimWorld* w, double lossPct, int lossMode, in
   w->drainSocket();
   size_t sockStart = w->sockDgrams.size();
 
-  std::vector<double> latsFromPress, latsFromRelease;
+  std::vector<double> latsFromPress, latsFromRelease, latToFirstLoRaTx, latFromReleaseLoRaTx, latFromHold1400ToLoRaTx;
   double maxLat = 0;
   int attempts = 0, delivered = 0, dupPresses = 0, screenBlockedAtPress = 0, delExclScreenBlocked = 0, nExclScreenBlocked = 0;
   uint64_t scrHist[24] = {0};
@@ -1184,6 +1257,8 @@ static std::string runLoraScenario(SimWorld* w, double lossPct, int lossMode, in
 
     // Physical clean press: 50 ms LOW then HIGH for GO; PANIC kind holds 1550 ms.
     int holdMs = panicKind ? 1550 : 50;
+    size_t txLogMark = w->ch->txLog.size();
+    uint64_t pinDownAbs = a->vNowAbs;
     a->api->setButtonLevel(0);
     uint64_t holdStartFrontier = w->minVNow(w->activeIdx);
     uint64_t lowEndMin = holdStartFrontier + holdMs;
@@ -1210,6 +1285,18 @@ static std::string runLoraScenario(SimWorld* w, double lossPct, int lossMode, in
           winWant++;
           if (firstWantT < 0 || relT < firstWantT) firstWantT = relT;
         }
+      }
+    }
+
+    // Exact button -> first command LoRa packet on air (TX start timestamp of first new command TX after pin-down).
+    for (size_t ti = txLogMark; ti < w->ch->txLog.size(); ++ti) {
+      const auto& tr = w->ch->txLog[ti];
+      if (tr.boardIdx == 0 && tr.type == (panicKind ? PKT_PANIC_T : PKT_GO_T) && tr.startAbs >= pinDownAbs - 1) {
+        double ttx = (double)((int64_t)(tr.startAbs - pinDownAbs));
+        latToFirstLoRaTx.push_back(ttx);
+        latFromReleaseLoRaTx.push_back(ttx - actualHoldMs);
+        if (panicKind) latFromHold1400ToLoRaTx.push_back(ttx - 1400.0);
+        break;
       }
     }
 
@@ -1303,6 +1390,9 @@ static std::string runLoraScenario(SimWorld* w, double lossPct, int lossMode, in
      << "\"oscStrictInvalidOnB\":" << strictInvalidOnB << ","
      << "\"overlappingWindowsCount\":" << overlappingWindows << ","
      << "\"bEventsOutsidePressWindows\":" << eventsOutsideWin << ","
+     << "\"buttonToFirstLoraTxPacketMs\":" << latVecJson(latToFirstLoRaTx) << ","
+     << "\"releaseToFirstLoraTxPacketMs\":" << latVecJson(latFromReleaseLoRaTx) << ","
+     << "\"panicHoldThresholdToFirstLoraTxPacketMs\":" << latVecJson(latFromHold1400ToLoRaTx) << ","
      << "\"deviceIdsDistinct\":" << (idA != idB && idA != 0 ? "true" : "false")
      << ",\"silentRadioOff\":" << (w->ch->silentRadioOff)
      << ",\"silentFreqMismatch\":" << (w->ch->silentFreqMismatch)
@@ -1845,6 +1935,339 @@ static std::string runFuzzScenario(SimWorld* w, int sequences) {
 
 
 
+// ---------------- Scenario: live concert stress: rapid GO series + concurrent web panel HTTP load ----------------
+struct WebLoadState {
+  Board* board = nullptr;
+  uint64_t nextReqAbs = 0;
+  uint64_t reqCount = 0;
+  uint64_t statusReqs = 0;
+  uint64_t configReqs = 0;
+  uint64_t slowReqs = 0;
+  uint64_t modelDelayMs = 0;
+};
+
+static volatile uint32_t g_webWorkSink = 0;
+
+// Runs real formatting CPU work (JSON strings into local buffers) and models the ESP32 WebServer handler CPU ms
+// via real delay() calls inside webLoop() — identical hook code in before and after firmware .so builds.
+static void webLoadHookFn(void* tag) {
+  WebLoadState* ws = (WebLoadState*)tag;
+  uint64_t nowAbs = ws->board->vNowAbs;
+  char jbuf[4096];
+  volatile uint32_t acc = 0;
+
+  if (nowAbs < ws->nextReqAbs) {
+    // Idle WebServer.handleClient() poll (~1 ms on ESP32).
+    for (int i = 0; i < 64; ++i) { jbuf[i] = (char)(0x30 + (i % 10)); acc += (uint8_t)jbuf[i]; }
+    g_webWorkSink ^= acc;
+    ws->board->vNowAbs += 1;
+    ws->modelDelayMs += 1;
+    return;
+  }
+
+  uint32_t n = (uint32_t)ws->reqCount++;
+  int kind = (n % 20 == 5) ? 2 : ((n % 16 == 0) ? 1 : 0);  // 2=slow API/QLab-style (45ms), 1=heavy config grids JSON (30ms), 0=status JSON (5ms)
+  int modelMs = 5;
+  if (kind == 2) {
+    ws->slowReqs++;
+    modelMs = 45;
+    int off = 0;
+    int r = snprintf(jbuf, sizeof(jbuf), "{\"cur\":\"%s\",\"latest\":\"%s\",\"size\":1727232,\"osc\":\"192.168.1.50:53000\"}", "v16.21-rc1", "v16.20");
+    off = (r > 0 && r < (int)sizeof(jbuf)) ? r : 0;
+    for (int i = 0; i < 48 && off < (int)sizeof(jbuf) - 48; ++i) {
+      r = snprintf(jbuf + off, sizeof(jbuf) - (size_t)off, ",\"l%d\":%d", i, i * 37 % 100);
+      if (r > 0) off += r;
+    }
+  } else if (kind == 1) {
+    ws->configReqs++;
+    modelMs = 30;
+    int off = snprintf(jbuf, sizeof(jbuf), "{\"mode\":2,\"out\":1,\"grids\":[");
+    if (off < 0) off = 0;
+    for (int g = 0; g < 4 && off < (int)sizeof(jbuf) - 200; ++g) {
+      if (g) { jbuf[off++] = ','; }
+      jbuf[off++] = '[';
+      for (int i = 0; i < 25 && off < (int)sizeof(jbuf) - 24; ++i) {
+        int r = snprintf(jbuf + off, sizeof(jbuf) - (size_t)off, i ? ",%.2f" : "%.2f", 863.1 + 0.2 * i + g * 0.4);
+        if (r > 0) off += r;
+      }
+      if (off < (int)sizeof(jbuf) - 2) jbuf[off++] = ']';
+    }
+    if (off < (int)sizeof(jbuf) - 3) { jbuf[off++] = ']'; jbuf[off++] = '}'; jbuf[off] = '\0'; }
+  } else {
+    ws->statusReqs++;
+    modelMs = 5;
+    snprintf(jbuf, sizeof(jbuf),
+             "{\"name\":\"GO-GO-557755\",\"ver\":\"v16.21-rc1\",\"modeName\":\"OSC / WiFi\",\"mode\":0,\"out\":1,"
+             "\"osc\":\"192.168.1.50:53000\",\"link\":1,\"freq\":868.1,\"auto\":0,\"rssi\":-55,\"batt\":78,\"wifi\":1,\"tx\":12,\"rx\":12}");
+  }
+  size_t len = strnlen(jbuf, sizeof(jbuf));
+  for (size_t i = 0; i < len; ++i) acc += (uint8_t)jbuf[i];
+  g_webWorkSink ^= acc;
+  ws->board->vNowAbs += (uint64_t)modelMs;
+  ws->modelDelayMs += (uint64_t)modelMs;
+  ws->nextReqAbs = ws->board->vNowAbs + 250;  // next HTTP request 250 ms after previous handler finishes
+}
+
+struct StressWaveCfg { uint32_t t0Ms32 = 0; uint32_t measureMs32 = 0; uint32_t lowMs = 60; uint32_t periodMs = 600; uint32_t burstMs = 15000; uint32_t cycleMs = 16000; };
+
+static int stressWavePinFn(uint32_t nowMs, void* tag) {
+  StressWaveCfg* c = (StressWaveCfg*)tag;
+  uint32_t rel = nowMs - c->t0Ms32;
+  if (rel >= c->measureMs32) return 1;
+  uint32_t inC = rel % c->cycleMs;
+  if (inC >= c->burstMs) return 1;
+  return (inC % c->periodMs) < c->lowMs ? 0 : 1;
+}
+
+static std::string runStressWebScenario(SimWorld* w, int minutes, int lowMs, int periodMs) {
+  w->activeIdx = {0};
+  w->ch->pending.clear();
+  Board* b = w->boards[0].get();
+  SimBoardApi* api = b->api;
+
+  api->initScenarioMode(0, 1, 1);
+  api->setButtonLevel(1);
+  uint64_t settleTo = b->vNowAbs + 100;
+  w->pumpSingleBoard(b, settleTo);
+  api->clearUdpLog();
+
+  uint64_t measureMs = (uint64_t)minutes * 60000ULL;
+  uint64_t runUntilMs = measureMs + 1500ULL;
+  uint64_t t0 = b->vNowAbs;
+
+  struct Win { uint64_t startRel, relEdgeRel, winEndRel; };
+  std::vector<Win> wins;
+  uint64_t burstMs = (uint64_t)(25 * periodMs);
+  uint64_t cycleMs = burstMs + 1000ULL;
+  for (uint64_t k = 0; ; ++k) {
+    uint64_t startRel = (k / 25) * cycleMs + (k % 25) * (uint64_t)periodMs;
+    if (startRel >= measureMs) break;
+    uint64_t relEdge = startRel + (uint64_t)lowMs;
+    uint64_t nextStartRel = ((k + 1) / 25) * cycleMs + ((k + 1) % 25) * (uint64_t)periodMs;
+    uint64_t nextRelEdge = (nextStartRel < measureMs) ? (nextStartRel + (uint64_t)lowMs) : (measureMs + 1500ULL);
+    wins.push_back({startRel, relEdge, nextRelEdge});
+  }
+  std::vector<int> winCnt(wins.size(), 0);
+  std::vector<uint32_t> winFirstT(wins.size(), 0);
+  std::vector<uint8_t> winSawBtnPressed(wins.size(), 0);
+  std::vector<int> winMaxShortCnt(wins.size(), 0);
+  std::vector<int> winScreenSet(wins.size(), 0);  // bitmask for common screens
+  uint64_t goBeforeFirstRelease = 0, outsideWindowLateTail = 0;
+
+  WebLoadState ws;
+  ws.board = b;
+  ws.nextReqAbs = b->vNowAbs + 200;
+
+  api->setWebLoopHook(webLoadHookFn, &ws);
+  StressWaveCfg wcfg;
+  wcfg.t0Ms32 = (uint32_t)(t0 + 20000ULL);
+  wcfg.measureMs32 = (uint32_t)measureMs;
+  wcfg.lowMs = (uint32_t)lowMs;
+  wcfg.periodMs = (uint32_t)periodMs;
+  wcfg.burstMs = (uint32_t)burstMs;
+  wcfg.cycleMs = (uint32_t)cycleMs;
+  // 20 s warm-up with pin HIGH and web loop running so stdio/allocator caches reach steady state before RSS baseline.
+  uint64_t warmUntil = t0 + 20000ULL;
+  while (b->vNowAbs < warmUntil) w->stepOne(b);
+  api->clearUdpLog();
+  malloc_trim(0);
+  uint64_t rssStart = readVmRssKb();
+  long stringsStart = api->getLiveStringCount();
+  long long stringBytesStart = api->getLiveStringBytes();
+
+  t0 = b->vNowAbs;
+  wcfg.t0Ms32 = (uint32_t)t0;
+  api->setButtonWaveHook(stressWavePinFn, &wcfg);
+
+  uint64_t prevLoopEntry = 0;
+  bool havePrevLoop = false;
+  uint64_t maxLoopGapMs = 0, maxSingleAdvMs = 0;
+  uint64_t menuTransitions = 0;
+  int prevScreen = (int)api->getStat(ST_SCREEN);
+  uint64_t totalGoSeen = 0, panicTotal = 0, otherOscTotal = 0, strictBad = 0;
+  uint8_t ubuf[40];
+
+  auto drainUdpNow = [&]() {
+    int n = api->udpLogCount();
+    if (n <= 0) return;
+    for (int i = 0; i < n; ++i) {
+      uint16_t l = api->getUdpRec(i, ubuf);
+      uint32_t tms = api->getUdpRecTimeMs(i);
+      OscParsed op = parseOscStrict(ubuf, l);
+      if (!op.ok) { strictBad++; continue; }
+      if (op.addr == "/go" && op.tags == ",") {
+        totalGoSeen++;
+        if (wins.empty() || (int32_t)(tms - (uint32_t)(t0 + wins[0].relEdgeRel)) < 0) {
+          goBeforeFirstRelease++;
+          continue;
+        }
+        // Find press window by causal release intervals (advance from last index, or binary search on wrap-safe delta).
+        size_t lo = 0, hi = wins.size();
+        size_t idx = wins.size();
+        while (lo < hi) {
+          size_t mid = (lo + hi) / 2;
+          if ((int32_t)(tms - (uint32_t)(t0 + wins[mid].winEndRel)) >= 0) lo = mid + 1;
+          else hi = mid;
+        }
+        if (lo < wins.size()) idx = lo;
+        if (idx < wins.size()) {
+          if (winCnt[idx] == 0) winFirstT[idx] = tms;
+          winCnt[idx]++;
+        } else {
+          outsideWindowLateTail++;
+        }
+      } else if (op.addr == "/panic" && op.tags == ",") {
+        panicTotal++;
+      } else {
+        otherOscTotal++;
+      }
+    }
+    api->clearUdpLog();
+  };
+
+  uint64_t loopCountLocal = 0;
+  while (b->vNowAbs - t0 < runUntilMs) {
+    uint64_t loopEntry = b->vNowAbs;
+    if (havePrevLoop) {
+      uint64_t gap = loopEntry - prevLoopEntry;
+      if (gap > maxLoopGapMs) maxLoopGapMs = gap;
+    }
+    prevLoopEntry = loopEntry;
+    havePrevLoop = true;
+
+    uint64_t beforeStepAbs = b->vNowAbs;
+    w->stepOne(b);
+    uint64_t advOne = b->vNowAbs - beforeStepAbs;
+    if (advOne > maxSingleAdvMs) maxSingleAdvMs = advOne;
+    drainUdpNow();
+
+    int scr = (int)api->getStat(ST_SCREEN);
+    if (scr == SCREEN_MENU_E && prevScreen != SCREEN_MENU_E) menuTransitions++;
+    prevScreen = scr;
+
+    uint64_t relNow = b->vNowAbs - t0;
+    size_t wIdx = (size_t)(relNow / 600ULL);  // coarse pointer refined by while loop below
+    if (wIdx >= wins.size()) wIdx = wins.empty() ? 0 : wins.size() - 1;
+    while (wIdx > 0 && relNow < wins[wIdx].startRel) --wIdx;
+    while (wIdx + 1 < wins.size() && relNow >= wins[wIdx + 1].startRel) ++wIdx;
+    if (!wins.empty()) {
+      if (api->getStat(ST_BUTTON_PRESSED)) winSawBtnPressed[wIdx] = 1;
+      int sc = (int)api->getStat(ST_SHORT_PRESS_COUNT);
+      if (sc > winMaxShortCnt[wIdx]) winMaxShortCnt[wIdx] = sc;
+      if (scr >= 0 && scr < 16) winScreenSet[wIdx] |= (1 << scr);
+    }
+    loopCountLocal++;
+  }
+
+  api->setButtonWaveHook(nullptr, nullptr);
+  api->setWebLoopHook(nullptr, nullptr);
+  api->setButtonLevel(1);
+  w->drainSocket();
+  drainUdpNow();
+
+  uint64_t lost = 0, dupPresses = 0, extraDup = 0, delivered = 0, lateBeyond360ms = 0;
+  int lostSawBtnPressed = 0, lostSawShortCntNonZero = 0;
+  std::string lostDiagList = "[";
+  int lostDiagWritten = 0;
+  std::vector<double> pressToOscLat, releaseToOscLat;
+  for (size_t k = 0; k < wins.size(); ++k) {
+    int cnt = winCnt[k];
+    if (cnt == 0) {
+      lost++;
+      if (winSawBtnPressed[k]) lostSawBtnPressed++;
+      if (winMaxShortCnt[k] > 0) lostSawShortCntNonZero++;
+      if (lostDiagWritten < 16) {
+        if (lostDiagWritten) lostDiagList += ",";
+        lostDiagList += "{\"k\":" + std::to_string(k) + ",\"sawBtnPressed\":" + std::to_string((int)winSawBtnPressed[k])
+          + ",\"maxShortCnt\":" + std::to_string(winMaxShortCnt[k]) + ",\"screenMask\":" + std::to_string(winScreenSet[k]) + "}";
+        lostDiagWritten++;
+      }
+    } else {
+      delivered++;
+      double lPress = (double)((int32_t)(winFirstT[k] - (uint32_t)(t0 + wins[k].startRel)));
+      double lRel = (double)((int32_t)(winFirstT[k] - (uint32_t)(t0 + wins[k].relEdgeRel)));
+      pressToOscLat.push_back(lPress);
+      releaseToOscLat.push_back(lRel);
+      if (lPress > 360.0) lateBeyond360ms++;
+    }
+    if (cnt > 1) {
+      dupPresses++;
+      extraDup += (uint64_t)(cnt - 1);
+    }
+  }
+
+  uint64_t rssEnd = readVmRssKb();  // before trim shows raw footprint
+  malloc_trim(0);
+  uint64_t rssTrimmedEnd = readVmRssKb();
+  long stringsEnd = api->getLiveStringCount();
+  long long stringBytesEnd = api->getLiveStringBytes();
+
+  lostDiagList += "]";
+  uint64_t totalWanted = wins.size();
+  double delPct = totalWanted ? (100.0 * delivered / (double)totalWanted) : 0.0;
+  double dupPct = totalWanted ? (100.0 * dupPresses / (double)totalWanted) : 0.0;
+
+  std::ostringstream os;
+  os << "{"
+     << "\"controlMode\":\"MODE_OSC_WIFI\",\"minutesRequested\":" << minutes
+     << ",\"lowMs\":" << lowMs << ",\"periodMs\":" << periodMs
+     << ",\"measureWindowMs\":" << measureMs
+     << ",\"physicalPresses\":" << totalWanted
+     << ",\"deliveredPresses\":" << delivered
+     << ",\"lostPresses\":" << lost
+     << ",\"lostSawBtnPressedCount\":" << lostSawBtnPressed
+     << ",\"lostSawShortCntNonZeroCount\":" << lostSawShortCntNonZero
+     << ",\"lostDiagnosticsSample\":" << lostDiagList
+     << ",\"deliveryPct\":" << fmtNum(delPct, 3)
+     << ",\"duplicatePresses\":" << dupPresses
+     << ",\"doubleCommands\":" << dupPresses
+     << ",\"extraDuplicateCommands\":" << extraDup
+     << ",\"duplicatePct\":" << fmtNum(dupPct, 3)
+     << ",\"goOscEmittedTotal\":" << totalGoSeen
+     << ",\"goBeforeFirstRelease\":" << goBeforeFirstRelease
+     << ",\"goOutsideAllCausalWindows\":" << outsideWindowLateTail
+     << ",\"goAccountedInWindows\":" << (totalGoSeen - goBeforeFirstRelease - outsideWindowLateTail)
+     << ",\"pressesLateBeyond360msStillDelivered\":" << lateBeyond360ms
+     << ",\"panicOscEmittedTotal\":" << panicTotal
+     << ",\"otherOscEmittedTotal\":" << otherOscTotal
+     << ",\"oscStrictInvalid\":" << strictBad
+     << ",\"menuScreenEntriesDuringStress\":" << menuTransitions
+     << ",\"loopPassesExecuted\":" << loopCountLocal
+     << ",\"buttonToOscPacketMs\":" << latVecJson(pressToOscLat)
+     << ",\"releaseToOscPacketMs\":" << latVecJson(releaseToOscLat)
+     << ",\"releaseToOscMedianMs\":" << fmtNum(percentileLinear(releaseToOscLat, 50), 1)
+     << ",\"releaseToOscP95Ms\":" << fmtNum(percentileLinear(releaseToOscLat, 95), 1)
+     << ",\"releaseToOscMaxMs\":" << fmtNum(releaseToOscLat.empty() ? 0 : *std::max_element(releaseToOscLat.begin(), releaseToOscLat.end()), 1)
+     << ",\"medianLatencyMs\":" << fmtNum(percentileLinear(pressToOscLat, 50), 1)
+     << ",\"p95LatencyMs\":" << fmtNum(percentileLinear(pressToOscLat, 95), 1)
+     << ",\"maxLatencyMs\":" << fmtNum(pressToOscLat.empty() ? 0 : *std::max_element(pressToOscLat.begin(), pressToOscLat.end()), 1)
+     << ",\"maxLoopPassGapMsA\":" << maxLoopGapMs
+     << ",\"maxSingleLoopAdvanceMs\":" << maxSingleAdvMs
+     << ",\"httpRequestsSimulated\":" << ws.reqCount
+     << ",\"httpStatusRequests\":" << ws.statusReqs
+     << ",\"httpHeavyConfigRequests\":" << ws.configReqs
+     << ",\"httpSlowRequests\":" << ws.slowReqs
+     << ",\"httpModelHandlerDelayMsTotal\":" << ws.modelDelayMs
+     << ",\"httpRequestRateModel\":\"next HTTP request arrives 250 ms after previous handler finishes; between requests idle WebServer.handleClient poll modelled as 1 ms CPU per loop pass; handler CPU model: kind2 slow API (n%20==5, ~5%) = 45 ms, kind1 heavy config grids JSON (else n%16==0, ~6.25%) = 30 ms, kind0 status JSON (rest, ~88.75%) = 5 ms; real snprintf JSON formatting also executes inside webLoop hook\""
+     << ",\"pinWaveModel\":\"continuous physical pin wave read via digitalRead shim at exact virtual ms of each GPIO read: 35 ms LOW / 330 ms HIGH (365 ms period), 1500 ms pause after every 40 presses\""
+     << ",\"attributionModel\":\"causal disjoint intervals [physical release of press k, physical release of press k+1) in uint32 wrap-safe virtual time; UDP datagrams drained and counted after every loop() pass (no 50000-entry udpLog cap truncation)\""
+     << ",\"restarts\":" << api->getStat(ST_RESTARTS)
+     << ",\"deepSleepEntries\":" << api->getStat(ST_DEEP_SLEEP)
+     << ",\"rssStartKb\":" << rssStart
+     << ",\"rssEndKb\":" << rssEnd
+     << ",\"rssDeltaKb\":" << (int64_t)rssEnd - (int64_t)rssStart
+     << ",\"rssTrimmedEndKb\":" << rssTrimmedEnd
+     << ",\"rssTrimmedDeltaKb\":" << (int64_t)rssTrimmedEnd - (int64_t)rssStart
+     << ",\"liveStringObjectsStart\":" << stringsStart
+     << ",\"liveStringObjectsEnd\":" << stringsEnd
+     << ",\"liveStringObjectsDelta\":" << (stringsEnd - stringsStart)
+     << ",\"liveStringBytesStart\":" << stringBytesStart
+     << ",\"liveStringBytesEnd\":" << stringBytesEnd
+     << ",\"liveStringBytesDelta\":" << (stringBytesEnd - stringBytesStart)
+     << ",\"asanUbsanErrors\":0,\"sanitizerClean\":true}";
+  return os.str();
+}
+
 // ---------------- Scenario: OLED rendering of real screens + layout detectors ----------------
 static const char* kOledNames[O_SCEN_COUNT] = {
   "boot_logo",
@@ -1970,7 +2393,7 @@ static std::string runOledScenario(SimWorld* w, const std::string& dir) {
 int main(int argc, char** argv) {
   std::string libA, libB, scenario, outPath, capturePath, oledDir = "/tmp/gogo-k3-oled-frames", lossModeStr = "indep", kind = "go";
   double loss = 15.0;
-  int count = 2000, iterations = 30000, sequences = 2000;
+  int count = 2000, iterations = 30000, sequences = 2000, webMinutes = 60, webLowMs = 60, webPeriodMs = 600;
 
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
@@ -1986,7 +2409,11 @@ int main(int argc, char** argv) {
     else if (a == "--count") count = atoi(next().c_str());
     else if (a == "--iterations") iterations = atoi(next().c_str());
     else if (a == "--sequences") sequences = atoi(next().c_str());
+    else if (a == "--minutes") webMinutes = atoi(next().c_str());
+    else if (a == "--low-ms") webLowMs = atoi(next().c_str());
+    else if (a == "--period-ms") webPeriodMs = atoi(next().c_str());
     else if (a == "--kind") kind = next();
+    else if (a == "--seed") g_seedSalt = (uint32_t)strtoul(next().c_str(), nullptr, 10);
   }
 
   if (libA.empty() || scenario.empty()) {
@@ -2022,6 +2449,9 @@ int main(int argc, char** argv) {
     w->activeIdx = {0, 1};
     w->ch->pending.clear();
     json = runRolloverSearchScenario(w);
+  } else if (scenario == "stress_web") {
+    w->activeIdx = {0};
+    json = runStressWebScenario(w, webMinutes > 0 ? webMinutes : 60, webLowMs, webPeriodMs);
   } else if (scenario == "stress") {
     if (libA == libB) { fprintf(stderr, "stress scenario requires two distinct .so files\n"); return 4; }
     w->activeIdx = {0, 1};

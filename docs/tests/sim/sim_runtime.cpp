@@ -55,7 +55,10 @@ void delayMicroseconds(unsigned int us) { simRt().advanceDelay((us + 999u) / 100
 void yield() {}
 
 void pinMode(int pin, int mode) { (void)pin; (void)mode; }
-int digitalRead(int pin) { return (pin >= 0 && pin < 64) ? simRt().pinLevel[pin] : HIGH; }
+int digitalRead(int pin) {
+  if (pin == BUTTON_PIN && simRt().pinWaveFn) return simRt().pinWaveFn((uint32_t)millis(), simRt().pinWaveTag);
+  return (pin >= 0 && pin < 64) ? simRt().pinLevel[pin] : HIGH;
+}
 void digitalWrite(int pin, int val) { if (pin >= 0 && pin < 64) simRt().pinLevel[pin] = val ? HIGH : LOW; }
 void analogReadResolution(int bits) { (void)bits; }
 uint32_t analogReadMilliVolts(int pin) { (void)pin; return simRt().analogMv; }
@@ -76,6 +79,9 @@ long random(long howsmall, long howbig) {
 }
 
 uint64_t ESPClass::getEfuseMac() { return simRt().efuseMac; }
+void simStringTrack(long d) { simRt().liveStringObjects += d; }
+void simStringBytesTrack(long long d) { simRt().liveStringHeapBytes += d; }
+
 uint32_t ESPClass::getFreeHeap() { return simRt().heapFreeBytes; }
 void ESPClass::restart() { simRt().restartCount++; }
 

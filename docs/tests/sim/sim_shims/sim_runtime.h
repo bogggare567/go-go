@@ -40,6 +40,8 @@ struct SimRuntime {
   uint32_t localMillis = 0;
   uint64_t efuseMac = 0x112233445566ULL;
   uint32_t heapFreeBytes = 320000;
+  long liveStringObjects = 0;
+  long long liveStringHeapBytes = 0;
 
   int pinLevel[64];
   uint32_t analogMv = 828;  // ~4.06V after ~4.9 divider -> ~80% LiPo via firmware updateBattery()
@@ -85,6 +87,10 @@ struct SimRuntime {
   // BLE HID notifications log (keycodes actually notified by real ble_hid.cpp)
   std::vector<uint8_t> hidKeyLog;
   uint8_t bleConnectedCountForServer = 0;
+  void (*webLoopHook)(void* tag) = nullptr;
+  void* webLoopHookTag = nullptr;
+  int (*pinWaveFn)(uint32_t nowMs, void* tag) = nullptr;
+  void* pinWaveTag = nullptr;
 
   // Display / detector state
   std::vector<SimDetEvent> detEvents;

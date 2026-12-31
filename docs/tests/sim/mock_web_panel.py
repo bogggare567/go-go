@@ -109,7 +109,7 @@ def make_handler(st):
                 return
             if p == "/api/status":
                 self.send_json({
-                    "name": "GO-GO-557755", "ver": "v16.20", "modeName": "OSC / WiFi",
+                    "name": "GO-GO-557755", "ver": st.board_version, "modeName": "OSC / WiFi",
                     "mode": 0, "out": 0, "osc": "192.168.1.50:53000", "link": False,
                     "region": "EU868", "freq": 863.1, "auto": True, "peer": "",
                     "rssi": 0, "snr": 0.0, "batt": 78, "ble": False, "wifi": True,
@@ -131,7 +131,7 @@ def make_handler(st):
                 self.send_json({"levels": levels, "freq": 863.1, "from": 863.0, "to": 870.0})
                 return
             if p == "/api/otacheck":
-                self.send_json({"cur": "v16.20", "latest": "v16.20"})
+                self.send_json({"cur": st.board_version, "latest": st.board_version})
                 return
             if p == "/api/qlab/query":
                 q = parse_qs(u.query)
@@ -185,8 +185,17 @@ def make_handler(st):
     return H
 
 
+def read_code_version(cfg_path):
+    txt = open(cfg_path, encoding="utf-8").read()
+    m = re.search(r'#define\s+GOGO_VERSION\s+"([^"]+)"', txt)
+    return m.group(1) if m else "v16.20"
+
+
 def main():
+    default_cfg = str((__import__("pathlib").Path(__file__).resolve().parents[3]) / "config.h")
     ap = argparse.ArgumentParser()
+    ap.add_argument("--config", default=default_cfg)
+    ap.add_argument("--board-version", default="")
     ap.add_argument("--html", required=True)
     ap.add_argument("--css", required=True)
     ap.add_argument("--post-log", required=True)
@@ -194,6 +203,7 @@ def main():
     args = ap.parse_args()
 
     st = State(args.html, args.css, args.post_log)
+    st.board_version = args.board_version or read_code_version(args.config)
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(st))
     httpd.daemon_threads = True
     with open(args.port_file, "w", encoding="utf-8") as f:

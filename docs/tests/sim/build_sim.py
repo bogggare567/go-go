@@ -11,6 +11,7 @@ edited by this script. Output artifacts go strictly to <out_dir> (outside the re
 """
 import argparse
 import os
+import hashlib
 import subprocess
 import sys
 
@@ -72,7 +73,16 @@ def main():
     os.makedirs(obj_dir, exist_ok=True)
 
     stamp_path = os.path.join(out, ".flags_stamp")
-    stamp_text = "\n".join(common_flags)
+    harness_hashes = []
+    hpaths = []
+    for root_d, _dirs, files in os.walk(SIM_DIR):
+        for fn in files:
+            if fn.endswith(".h") or (root_d == SIM_DIR and fn.endswith(".cpp")):
+                hpaths.append(os.path.join(root_d, fn))
+    for hp in sorted(hpaths):
+        with open(hp, "rb") as hf:
+            harness_hashes.append(hp + ":" + hashlib.sha256(hf.read()).hexdigest()[:16])
+    stamp_text = "\n".join(common_flags) + "\n" + "\n".join(harness_hashes)
     if (not os.path.exists(stamp_path)) or open(stamp_path, encoding="utf-8").read() != stamp_text:
         for fn in os.listdir(obj_dir):
             os.remove(os.path.join(obj_dir, fn))

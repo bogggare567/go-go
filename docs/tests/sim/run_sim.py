@@ -141,39 +141,43 @@ def run_side(src_root, work_dir, label, drv_dir, want_driver, quick, prebuilt_di
     out.mkdir(parents=True, exist_ok=True)
 
     env = dict(os.environ)
-    env["ASAN_OPTIONS"] = "detect_leaks=0:abort_on_error=1"
+    env["ASAN_OPTIONS"] = "detect_leaks=0:abort_on_error=1:quarantine_size_mb=16:thread_local_quarantine_size_kb=1024"
     env["UBSAN_OPTIONS"] = "print_stacktrace=1"
 
     results = {}
     run_records = []
 
-    def run_one(scen_name, args_list, timeout=200):
-        out_json = out / f"{scen_name}.json"
+    def run_one(scen_name, args_list, timeout=200, out_key=None):
+        key = out_key or scen_name
+        out_json = out / f"{key}.json"
         cmd = [str(driver), "--lib-a", str(lib_a), "--lib-b", str(lib_b),
                "--scenario", scen_name] + list(args_list) + ["--out", str(out_json)]
         rc, so, se, wall = run_cmd(cmd, env=env, timeout=timeout)
         sanitizer_lines = [ln for ln in se.splitlines() if ("AddressSanitizer" in ln or "UndefinedBehaviorSanitizer" in ln or "runtime error:" in ln)]
         rec = {"rc": rc, "wallSec": wall, "sanitizerErrors": len(sanitizer_lines), "sanitizerStderrTail": sanitizer_lines[-5:]}
-        run_records.append({"name": scen_name, **rec})
+        run_records.append({"name": key, **rec})
         if rc != 0 or not out_json.exists():
-            results[scen_name] = {"error": f"rc={rc}", "stderrTail": se[-1200:]}
+            results[key] = {"error": f"rc={rc}", "stderrTail": se[-1200:]}
             return
         data = json.loads(out_json.read_text(encoding="utf-8"))
         data["_run"] = rec
-        results[scen_name] = data
+        results[key] = data
 
     b_n = 5000 if not quick else 500
     l_n = 2000 if not quick else 120
     iters = 30000 if not quick else 2000
     fseq = 2000 if not quick else 200
 
-    run_one("button", ["button", "--count", str(b_n)])
-    run_one("menu", ["menu"])
-    run_one("dedupe", ["dedupe"])
-    run_one("rollover", ["rollover"])
-    run_one("rollover_search", ["rollover_search"])
-    run_one("stress", ["stress", "--iterations", str(iters)])
-    run_one("fuzz", ["fuzz", "--sequences", str(fseq)])
+    run_one("button", ["--count", str(b_n)])
+    run_one("menu", [])
+    run_one("dedupe", [])
+    run_one("rollover", [])
+    run_one("rollover_search", [])
+    run_one("stress", ["--iterations", str(iters)])
+    run_one("fuzz", ["--sequences", str(fseq)])
+    run_one("stress_web", ["--minutes", str(30 if not quick else 2), "--low-ms", "60", "--period-ms", "600"], timeout=120)
+    run_one("stress_web", ["--minutes", str(30 if not quick else 2), "--low-ms", "100", "--period-ms", "650"], timeout=120, out_key="stress_web_100")
+    run_one("stress_web", ["--minutes", str(10 if not quick else 1), "--low-ms", "35", "--period-ms", "365"], timeout=120, out_key="stress_web_jab35")
     oled_dir = out / "oled-frames"
     # OLED needs its own output dir path; run via run_one and pass scenario name explicitly below.
     out_json = out / "oled.json"
@@ -260,7 +264,10 @@ def compact_side(side):
                 "dropsIndependent", "dropsBurst", "dropsCollision", "dropsHalfDuplex",
                 "screenBlockedAtPressCount", "overlappingWindowsCount", "bEventsOutsidePressWindows",
                 "udpSocketExactMultisetMatch", "oscStrictInvalidOnB", "bTotalGoOscActions", "bTotalPanicOscActions",
-                "realizedBurstDutyPct", "pythonOscStrictVerification", "pressScreenHist", "pressKind"]
+                "realizedBurstDutyPct", "pythonOscStrictVerification", "pressScreenHist", "pressKind",
+                "lostPresses", "duplicatePresses", "duplicatePct",
+                "buttonToFirstLoraTxPacketMs", "releaseToFirstLoraTxPacketMs",
+                "panicHoldThresholdToFirstLoraTxPacketMs", "pendingLeftAtEnd"]
         out = {k: d[k] for k in keys if k in d}
         sent_bursts = (d.get("commandAirCopiesTotal", 0) - d.get("retransmissionsTotal", 0)) / 3.0
         out["commandTxBurstsSent"] = sent_bursts
@@ -282,7 +289,9 @@ def compact_side(side):
                 "extraRepeatedCommandEvents", "panicsWithExtraGo", "falsePanicOnGo", "menuInsteadOfCommand",
                 "cleanControlTrials", "cleanControlFalseTrials", "cleanControlMissed",
                 "bounceExtraTogglesInjected", "cleanPanicTriggerMedianOverrunAfter1400Ms",
-                "cleanShortGoLatencyMedianMs", "cleanGoLatencyFromReleaseMs", "byCategory"]
+                "cleanShortGoLatencyMedianMs", "cleanGoLatencyFromReleaseMs", "cleanShortButtonToOscPacketMs",
+                "releaseToOscPacketMs", "cleanShortReleaseToOscPacketMs", "cleanGoLatencyFromPressStart",
+                "cleanGoLatencyFromReleaseMs", "byCategory"]
     btn_out = {k: b[k] for k in btn_keys if k in b}
 
     roll = r.get("rollover", {})
@@ -292,7 +301,7 @@ def compact_side(side):
 
     return {
         "button": btn_out,
-        "menu": r.get("menu", {}),
+        "menu": {k: v for k, v in r.get("menu", {}).items() if k != "_run"},
         "dedupeProtocol": r.get("dedupe", {}),
         "loraLoss": {
             "lossRatesPct": [0, 5, 15, 25],
@@ -311,10 +320,85 @@ def compact_side(side):
         },
         "rollover": roll_out,
         "stress": r.get("stress", {}),
+        "stressWeb": r.get("stress_web", {}),
+        "stressWeb100": r.get("stress_web_100", {}),
+        "stressWebJab35": r.get("stress_web_jab35", {}),
         "fuzz": r.get("fuzz", {}),
         "oledLayout": oled_sum,
         "verificationTotals": side["totals"],
         "params": side["params"],
+    }
+
+
+def run_mixed_interop(before_dir, after_dir, driver, work_dir, quick):
+    """Cross-version LoRa pairs: deployed v16.20 gateway vs candidate remote and vice versa."""
+    out = work_dir / "out-mixed"
+    out.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ)
+    env["ASAN_OPTIONS"] = "detect_leaks=0:abort_on_error=1:quarantine_size_mb=16:thread_local_quarantine_size_kb=1024"
+    env["UBSAN_OPTIONS"] = "print_stacktrace=1"
+    combos = {
+        "oldTx_newRx": (before_dir / "libfw_a.so", after_dir / "libfw_b.so"),
+        "newTx_oldRx": (after_dir / "libfw_a.so", before_dir / "libfw_b.so"),
+    }
+    cases = [(m, l, "go") for m in ("indep", "burst") for l in (0, 5, 15, 25)]
+    cases.append(("indep", 15, "panic"))
+    res = {}
+    san_total = 0
+    rc_bad = 0
+    for cname, (la, lb) in combos.items():
+        res[cname] = {}
+        for mode, loss, kind in cases:
+            tag = f"{cname}-{kind}-{mode}-{loss}"
+            oj = out / f"{tag}.json"
+            cap = out / f"{tag}.hex"
+            n = (300 if not quick else 60) if kind == "panic" else (1500 if not quick else 120)
+            cmd = [str(driver), "--lib-a", str(la), "--lib-b", str(lb), "--scenario", "lora",
+                   "--loss", str(loss), "--loss-mode", mode, "--count", str(n), "--kind", kind,
+                   "--out", str(oj), "--capture", str(cap)]
+            rc, so, se, wall = run_cmd(cmd, env=env, timeout=180)
+            san = [l for l in se.splitlines() if "AddressSanitizer" in l or "runtime error:" in l]
+            san_total += len(san)
+            if rc != 0:
+                rc_bad += 1
+            entry = {"rc": rc, "sanitizerErrors": len(san)}
+            if rc == 0 and oj.exists():
+                d = json.loads(oj.read_text(encoding="utf-8"))
+                ver = verify_capture(cap, d)
+                b_first = d.get("buttonToFirstLoraTxPacketMs", {})
+                r_first = d.get("releaseToFirstLoraTxPacketMs", {})
+                entry.update({
+                    "attempts": d.get("attempts"),
+                    "deliveredPresses": d.get("deliveredPresses"),
+                    "deliveryPct": d.get("deliveryPct"),
+                    "lostPresses": d.get("lostPresses"),
+                    "duplicatePresses": d.get("duplicatePresses"),
+                    "duplicatePct": d.get("duplicatePct"),
+                    "extraDuplicateCommands": d.get("extraDuplicateCommands"),
+                    "bTotalGoOscActions": d.get("bTotalGoOscActions"),
+                    "bTotalPanicOscActions": d.get("bTotalPanicOscActions"),
+                    "falsePanicOnGo": (d.get("bTotalPanicOscActions", 0) if kind == "go" else 0),
+                    "goActionsVsDeliveredDelta": (d.get("bTotalGoOscActions", 0) - d.get("deliveredPresses", 0) if kind == "go" else 0),
+                    "retransmissionsTotal": d.get("retransmissionsTotal"),
+                    "medianLatencyMs": d.get("medianLatencyMs"),
+                    "p95LatencyMs": d.get("p95LatencyMs"),
+                    "maxLatencyMs": d.get("maxLatencyMs"),
+                    "buttonToFirstLoraTxPacketMs": b_first,
+                    "releaseToFirstLoraTxPacketMs": r_first,
+                    "pendingLeftAtEnd": d.get("pendingLeftAtEnd"),
+                    "oscStrictInvalidOnB": d.get("oscStrictInvalidOnB"),
+                    "pythonOscStrictInvalid": ver.get("strictInvalidOsc1"),
+                    "pythonWireExact": bool(ver.get("goWireAllExact", True) and ver.get("panicWireAllExact", True)),
+                })
+            res[cname][f"{kind}-{mode}-{loss}"] = entry
+    return {
+        "combos": res,
+        "totals": {
+            "runs": len(combos) * len(cases),
+            "nonZeroRc": rc_bad,
+            "sanitizerErrorLines": san_total,
+            "sanitizerClean": rc_bad == 0 and san_total == 0,
+        },
     }
 
 
@@ -336,6 +420,7 @@ def main():
     if args.baseline:
         pair["before"] = compact_side(run_side(pathlib.Path(args.baseline).resolve(), work, "before", branch_dir, False, args.quick))
         pair["after"] = compact_side(run_side(pathlib.Path(args.src).resolve(), work, "after", branch_dir, False, args.quick, prebuilt_dir=branch_dir))
+        pair["mixedInterop"] = run_mixed_interop(work / "build-before", branch_dir, branch_dir / "sim_driver", work, args.quick)
         out_file = work / "sim-pair.json"
     else:
         pair["after"] = compact_side(run_side(pathlib.Path(args.src).resolve(), work, "after", branch_dir, False, args.quick, prebuilt_dir=branch_dir))
@@ -351,6 +436,11 @@ def main():
                   "lora15 del/dup:", s["loraLoss"]["deliveryPctAt15Loss"], s["loraLoss"]["duplicatePctAt15Loss"],
                   "burst15:", s["loraLoss"]["burstDeliveryPctAt15Loss"],
                   "oled defects:", s["oledLayout"].get("screensWithAnyDefect"))
+            sw = s.get("stressWeb", {})
+            print("  stressWeb 60/600 30min lost/dup/maxLat/maxAdv:",
+                  sw.get("lostPresses"), sw.get("duplicatePresses"), sw.get("maxLatencyMs"), sw.get("maxSingleLoopAdvanceMs"))
+    if "mixedInterop" in pair:
+        print("mixedInterop totals:", pair["mixedInterop"]["totals"])
 
 
 if __name__ == "__main__":

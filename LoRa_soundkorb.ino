@@ -50,7 +50,10 @@ unsigned long lastScreenUpdate = 0;
 
 static bool debouncedButton = false;
 static uint32_t debEdgeStartAt = 0;
-static bool debEdgePending = false;
+bool debEdgePending = false;
+static uint32_t lastPinSampleAt = 0;
+uint32_t lastButtonReleaseRawMs = 0;
+static bool prevRawPinPressed = false;
 
 static inline uint32_t msSince32(uint32_t nowMs, unsigned long prevMs) {
   return (uint32_t)(nowMs - (uint32_t)prevMs);
@@ -142,6 +145,9 @@ void setup() {
 
   pinMode(BUTTON_PIN, INPUT_PULLUP);
   debouncedButton = (digitalRead(BUTTON_PIN) == LOW);
+  prevRawPinPressed = debouncedButton;
+  lastPinSampleAt = (uint32_t)millis();
+  lastButtonReleaseRawMs = lastPinSampleAt;
   debEdgePending = false;
   debEdgeStartAt = 0;
   pinMode(GO_LED_PIN, OUTPUT);
@@ -234,88 +240,31 @@ void loop() {
   debugConsole();
 #endif
 
-  webLoop();
-
-  if (msSince32(now, lastBatteryRead) >= BATTERY_READ_INTERVAL) {
-    lastBatteryRead = now;
-    updateBattery();
-  }
-
   if (currentScreen == SCREEN_BOOT) {
     updateBootAnimation();
     return;
   }
 
-  // Silent WiFi reconnect for OSC outputs: no captive portal, no UI blocking.
-  // Paused while the setup AP is up - reconnect() would abort the scan/join
-  // the user is doing on the onboarding page.
-  static unsigned long lastWifiRetry = 0;
-  if ((controlMode == MODE_OSC_WIFI || (controlMode == MODE_LORA_GATEWAY && outputWantsOsc())) &&
-      !webApActive() && wifiSsid[0] &&
-      WiFi.status() != WL_CONNECTED && msSince32(now, lastWifiRetry) >= 15000) {
-    lastWifiRetry = now;
-    WiFi.reconnect();
-  }
+  // Live priority: button and critical command timers run first in every loop pass,
+  // before HTTP web polling, radio RX/TX and screen redraws.
 
-  // Runtime mode checks
-  if (bleOutputActive() && bleServer != nullptr) {
-    bool newBleState = (bleServer->getConnectedCount() > 0);
-    if (newBleState != bleConnected) {
-      bleConnected = newBleState;
-      bleConnectionChanged = true;
-      if (!bleConnected) NimBLEDevice::startAdvertising();
-    }
-  }
-
-  if (bleOutputActive() && bleConnectionChanged) {
-    bleConnectionChanged = false;
-    if (currentScreen == SCREEN_GO || currentScreen == SCREEN_STATUS || currentScreen == SCREEN_NO_CONNECTION) {
-      // live redraw below
-    }
-  }
-
-  if (currentScreen == SCREEN_SPECTRUM) {
-    // The sweep retunes the radio constantly: pause normal LoRa traffic.
-    spectrumSweepStep();
-  } else {
-    if (isLoRaMode() && loraInitialized && loraEventFlag) {
-      processLoRaPacket();
-    }
-
-    if (isLoRaRemote()) {
-      sendHeartbeat();
-      retryPendingAck();
-    }
-
-    if (isLoRaGateway()) {
-      sendGatewayBeacon();
-      serviceGatewayAck();
-      gatewayWifiReady = outputWantsOsc() && (WiFi.status() == WL_CONNECTED);
-    }
-
-    // Auto frequency: gateway watches the noise floor and hops when the
-    // channel degrades (quiet link + cooldown); remote hunts for its master.
-    radioAutoStep();
-  }
-
-  updateLoRaLinkScreen();
-  if (msSince32(now, lastLedModeUpdate) >= 100) {
-    lastLedModeUpdate = now;
-    updateLedMode();
-  }
-  updateLed();
-
-  // Debounce GPIO0 (edge-anchored): anchor on the first edge of a contact burst,
+  // Debounce GPIO0 (edge-anchored at midpoint of the last sample interval):
   // confirm after 20 ms once the pin sits at the new level, and discard short noise
-  // bursts that settle back to the old level within 40 ms. Clean 22-40 ms taps are
-  // preserved even when bounce rebounds occur inside the first 20 ms.
+  // bursts that settle back to the old level within 40 ms.
+  uint32_t prevPinSampleAt = lastPinSampleAt;
   now = (uint32_t)millis();
   bool rawNowPressed = (digitalRead(BUTTON_PIN) == LOW);
+  lastPinSampleAt = now;
+  if (rawNowPressed != prevRawPinPressed) {
+    prevRawPinPressed = rawNowPressed;
+    if (!rawNowPressed) lastButtonReleaseRawMs = now;
+  }
   bool debEdgeFired = false;
   uint32_t debEventEdgeAt = 0;
   if (!debEdgePending && rawNowPressed != debouncedButton) {
     debEdgePending = true;
-    debEdgeStartAt = now;
+    // Edge happened inside [prevPinSampleAt, now]; midpoint stays accurate across blocking gaps.
+    debEdgeStartAt = prevPinSampleAt + ((uint32_t)(now - prevPinSampleAt) >> 1);
   }
   if (debEdgePending) {
     uint32_t dt = msSince32(now, debEdgeStartAt);
@@ -327,26 +276,6 @@ void loop() {
     } else if (dt >= (BUTTON_DEBOUNCE_MS * 2)) {
       debEdgePending = false;
     }
-  }
-
-  // Short-click resolver for main work screens.
-  // 1 click = GO, fast 3+ clicks = MENU. Never flush a pending click while the
-  // finger is down (raw or filtered) on the next click of a sequence.
-  if (shortPressCount > 0 && !debouncedButton && !rawNowPressed &&
-      msSince32(now, lastShortPressTime) >= SHORT_PRESS_TIMEOUT) {
-    if (currentScreen == SCREEN_GO || currentScreen == SCREEN_LORA_LINK_OK ||
-        currentScreen == SCREEN_GO_SENT || currentScreen == SCREEN_PANIC_SENT) {
-      if (shortPressCount >= MENU_CLICK_COUNT) {
-        previousScreen = currentScreen;
-        currentMenuIndex = 0;
-        menuScroll = 0;
-        setScreen(SCREEN_MENU);
-      } else if (shortPressCount == 1) {
-        performGO();
-      }
-      // 2 clicks are intentionally ignored to avoid accidental commands.
-    }
-    shortPressCount = 0;
   }
 
   bool state = debouncedButton;
@@ -451,7 +380,7 @@ void loop() {
     else if (currentScreen == SCREEN_GO || currentScreen == SCREEN_GO_SENT || currentScreen == SCREEN_PANIC_SENT) {
       if (dur < PANIC_HOLD_MS) {
         shortPressCount++;
-        lastShortPressTime = now;
+        lastShortPressTime = releaseEdgeAt;
         // Open MENU immediately on the third fast click; do not wait for timeout.
         if (shortPressCount >= MENU_CLICK_COUNT) {
           shortPressCount = 0;
@@ -486,7 +415,7 @@ void loop() {
     else if (currentScreen == SCREEN_LORA_LINK_OK) {
       if (dur < PANIC_HOLD_MS) {
         shortPressCount++;
-        lastShortPressTime = now;
+        lastShortPressTime = releaseEdgeAt;
         // Open MENU immediately on the third fast click; do not wait for timeout.
         if (shortPressCount >= MENU_CLICK_COUNT) {
           shortPressCount = 0;
@@ -511,6 +440,28 @@ void loop() {
     }
   }
 
+  // Short-click resolver runs AFTER press/release accounting on this pass so a release
+  // being confirmed now is never pre-empted by a stale click count flush.
+  // 1 click = GO, fast 3+ clicks = MENU. Never flush a pending click while the
+  // finger is down (raw or filtered) on the next click of a sequence.
+  if (shortPressCount > 0 && !debouncedButton && !rawNowPressed &&
+      msSince32((uint32_t)millis(), lastShortPressTime) >= SHORT_PRESS_TIMEOUT) {
+    if (currentScreen == SCREEN_GO || currentScreen == SCREEN_LORA_LINK_OK ||
+        currentScreen == SCREEN_GO_SENT || currentScreen == SCREEN_PANIC_SENT) {
+      if (shortPressCount >= MENU_CLICK_COUNT) {
+        previousScreen = currentScreen;
+        currentMenuIndex = 0;
+        menuScroll = 0;
+        setScreen(SCREEN_MENU);
+      } else if (shortPressCount == 1) {
+        performGO();
+      }
+      // 2 clicks are intentionally ignored to avoid accidental commands.
+    }
+    shortPressCount = 0;
+  }
+
+  // performGO() above blocks for LoRa airtime; refresh now before screen/ACK timers.
   now = (uint32_t)millis();
   // Confirmation screen returns to GO after MESSAGE_DURATION even while ACK retries
   // continue in the background, so the next cue is never blocked by the overlay screen.
@@ -525,6 +476,75 @@ void loop() {
     waitingForAck = false;
     ackOk = false;
   }
+
+  now = (uint32_t)millis();
+
+  webLoop();
+
+  if (msSince32(now, lastBatteryRead) >= BATTERY_READ_INTERVAL) {
+    lastBatteryRead = now;
+    updateBattery();
+  }
+
+  // Silent WiFi reconnect for OSC outputs: no captive portal, no UI blocking.
+  // Paused while the setup AP is up - reconnect() would abort the scan/join
+  // the user is doing on the onboarding page.
+  static unsigned long lastWifiRetry = 0;
+  if ((controlMode == MODE_OSC_WIFI || (controlMode == MODE_LORA_GATEWAY && outputWantsOsc())) &&
+      !webApActive() && wifiSsid[0] &&
+      WiFi.status() != WL_CONNECTED && msSince32(now, lastWifiRetry) >= 15000) {
+    lastWifiRetry = now;
+    WiFi.reconnect();
+  }
+
+  // Runtime mode checks
+  if (bleOutputActive() && bleServer != nullptr) {
+    bool newBleState = (bleServer->getConnectedCount() > 0);
+    if (newBleState != bleConnected) {
+      bleConnected = newBleState;
+      bleConnectionChanged = true;
+      if (!bleConnected) NimBLEDevice::startAdvertising();
+    }
+  }
+
+  if (bleOutputActive() && bleConnectionChanged) {
+    bleConnectionChanged = false;
+    if (currentScreen == SCREEN_GO || currentScreen == SCREEN_STATUS || currentScreen == SCREEN_NO_CONNECTION) {
+      // live redraw below
+    }
+  }
+
+  if (currentScreen == SCREEN_SPECTRUM) {
+    // The sweep retunes the radio constantly: pause normal LoRa traffic.
+    spectrumSweepStep();
+  } else {
+    if (isLoRaMode() && loraInitialized && loraEventFlag) {
+      processLoRaPacket();
+    }
+
+    if (isLoRaRemote()) {
+      sendHeartbeat();
+      retryPendingAck();
+    }
+
+    if (isLoRaGateway()) {
+      sendGatewayBeacon();
+      serviceGatewayAck();
+      gatewayWifiReady = outputWantsOsc() && (WiFi.status() == WL_CONNECTED);
+    }
+
+    // Auto frequency: gateway watches the noise floor and hops when the
+    // channel degrades (quiet link + cooldown); remote hunts for its master.
+    radioAutoStep();
+  }
+
+  updateLoRaLinkScreen();
+  now = (uint32_t)millis();
+  if (msSince32(now, lastLedModeUpdate) >= 100) {
+    lastLedModeUpdate = now;
+    updateLedMode();
+  }
+  updateLed();
 
   // Live redraw (faster while the button is held, for the hold progress bar)
   if (msSince32(now, lastScreenUpdate) >= (buttonPressed ? 80UL : 200UL)) {

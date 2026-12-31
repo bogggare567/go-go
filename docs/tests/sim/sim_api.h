@@ -114,6 +114,10 @@ struct SimBoardApi {
   int (*detCount)(void);
   void (*getDet)(int idx, SimDetEvent* out);
   void (*clearDet)(void);
+  void (*setWebLoopHook)(void (*fn)(void*), void* tag);
+  void (*setButtonWaveHook)(int (*fn)(uint32_t nowMs, void* tag), void* tag);
+  long (*getLiveStringCount)(void);
+  long long (*getLiveStringBytes)(void);
 };
 
 typedef SimBoardApi* (*SimGetApiFn)(void);

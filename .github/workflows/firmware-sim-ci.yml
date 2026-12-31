@@ -1,0 +1,172 @@
+name: firmware-sim-ci
+
+on:
+  push:
+    branches: ['feat/firmware-sim-trust']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sim-and-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Node.js for web panel test
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run host tests and simulation harness
+        run: |
+          set +e
+          mkdir -p ci-out/logs
+          run_test() {
+            local name="$1"
+            shift
+            "$@" > "ci-out/logs/${name}.log" 2>&1
+            local rc=$?
+            echo "$rc" > "ci-out/logs/${name}.exit"
+            echo "${name} exit=${rc}"
+          }
+
+          run_test test-logic python3 docs/tests/test_logic.py
+          run_test test-oled-layout python3 docs/tests/test_oled_layout.py
+          run_test check-animations python3 docs/tests/check_animations.py
+
+          g++ -std=c++17 -Wall -Wextra -O1 -fsanitize=address,undefined docs/tests/test_native.cpp -o /tmp/test_native > ci-out/logs/test-native-compile.log 2>&1
+          rc=$?
+          echo "$rc" > ci-out/logs/test-native-compile.exit
+          if [ "$rc" -eq 0 ]; then
+            run_test test-native /tmp/test_native .
+          else
+            echo "test_native compile failed (see test-native-compile.log)" > ci-out/logs/test-native.log
+            echo "99" > ci-out/logs/test-native.exit
+          fi
+
+          run_test test-web-panel node docs/tests/test_web_panel.mjs
+          run_test sim-single python3 docs/tests/sim/run_sim.py --src . --work /tmp/sim-ci
+          if [ -f /tmp/sim-ci/sim-single.json ]; then
+            cp /tmp/sim-ci/sim-single.json ci-out/sim-single.json
+            run_test sim-sanity python3 scripts/ci/check_sim_results.py /tmp/sim-ci/sim-single.json
+          else
+            echo "sim-single.json missing" > ci-out/logs/sim-sanity.log
+            echo "99" > ci-out/logs/sim-sanity.exit
+          fi
+          exit 0
+
+      - name: Install arduino-cli
+        uses: arduino/setup-arduino-cli@v2
+
+      - name: Install Heltec ESP32 core
+        run: |
+          arduino-cli config init --overwrite
+          arduino-cli config set board_manager.additional_urls https://resource.heltec.cn/download/package_heltec_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install Heltec-esp32:esp32
+
+      - name: Install libraries
+        run: |
+          arduino-cli lib update-index
+          arduino-cli lib install \
+            "OSC" \
+            "WiFiManager" \
+            "NimBLE-Arduino" \
+            "RadioLib" \
+            "Adafruit SSD1306" \
+            "Adafruit GFX Library"
+
+      - name: Compile ESP32 firmware
+        run: |
+          mkdir -p ci-out/logs
+          mkdir -p /tmp/sketch/LoRa_soundkorb
+          cp *.ino *.h *.cpp /tmp/sketch/LoRa_soundkorb/
+          set +e
+          arduino-cli compile \
+            --fqbn "Heltec-esp32:esp32:heltec_wifi_lora_32_V3:UploadSpeed=921600,CPUFreq=240,DebugLevel=none,LoopCore=1,EventsCore=1,LORAWAN_REGION=0,LoRaWanDebugLevel=0,LORAWAN_PREAMBLE_LENGTH=0,SLOW_CLK_TPYE=0" \
+            --build-path /tmp/sketch-build-cache \
+            --output-dir ci-out/raw-build \
+            /tmp/sketch/LoRa_soundkorb > ci-out/logs/arduino-compile.log 2>&1
+          rc=$?
+          echo "$rc" > ci-out/logs/arduino-compile.exit
+          set -e
+          tail -n 60 ci-out/logs/arduino-compile.log
+          exit 0
+
+      - name: Pack candidate bins, manifest and summary
+        if: always()
+        run: |
+          python3 scripts/ci/pack_candidate.py --ci-out ci-out --raw-dir ci-out/raw-build --build-path /tmp/sketch-build-cache
+
+      - name: Publish sim outputs to ci-results-go-go
+        if: always()
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: http.https://github.com/.extraheader
+          GIT_CONFIG_VALUE_0: "AUTHORIZATION: bearer ${{ secrets.GITHUB_TOKEN }}"
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          REMOTE="https://github.com/${GITHUB_REPOSITORY}.git"
+          WORK="/tmp/ci-results-branch"
+          rm -rf "$WORK"
+          if git clone --depth 1 --branch ci-results-go-go "$REMOTE" "$WORK"; then
+            echo "Cloned existing ci-results-go-go branch"
+          else
+            echo "ci-results-go-go branch not found, creating orphan branch"
+            mkdir -p "$WORK"
+            git -C "$WORK" init
+            git -C "$WORK" remote add origin "$REMOTE"
+            git -C "$WORK" checkout --orphan ci-results-go-go
+          fi
+          git -C "$WORK" config user.name "github-actions[bot]"
+          git -C "$WORK" config user.email "github-actions[bot]@users.noreply.github.com"
+
+          mkdir -p "$WORK/runs/${{ github.run_id }}"
+          rm -rf "$WORK/latest"
+          mkdir -p "$WORK/latest"
+          cp -a ci-out/. "$WORK/runs/${{ github.run_id }}/"
+          cp -a ci-out/. "$WORK/latest/"
+
+          git -C "$WORK" add -A
+          if git -C "$WORK" diff --cached --quiet; then
+            echo "No changes to publish on ci-results-go-go"
+            exit 0
+          fi
+          git -C "$WORK" commit -m "Publish firmware-sim-ci outputs for run ${{ github.run_id }}"
+          set +e
+          git -C "$WORK" push origin HEAD:ci-results-go-go
+          rc=$?
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            echo "PUBLISH_TO_RESULTS_BRANCH_FAILED rc=$rc"
+            exit 1
+          fi
+
+      - name: Fail if any step failed
+        if: always()
+        run: |
+          shopt -s nullglob
+          files=(ci-out/logs/*.exit)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "No .exit files found in ci-out/logs"
+            exit 1
+          fi
+          fail=0
+          for f in "${files[@]}"; do
+            rc=$(tr -d '[:space:]' < "$f")
+            echo "$(basename "$f")=${rc}"
+            if [ "$rc" != "0" ]; then
+              fail=1
+            fi
+          done
+          if [ ! -f ci-out/logs/arduino-compile.exit ]; then
+            echo "arduino-compile.exit missing"
+            fail=1
+          fi
+          exit "$fail"

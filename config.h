@@ -1,5 +1,5 @@
 // GO-GO — shared types, pins, constants and global state declarations.
-#define GOGO_VERSION "v16.20"
+#define GOGO_VERSION "v16.21-rc1"
 // Split 1:1 from the v15 monolith; behavior must stay identical.
 #pragma once
 
@@ -174,8 +174,8 @@ const unsigned long PING_INTERVAL = 2000;
 const unsigned long BEACON_INTERVAL = 2000;
 const unsigned long LINK_TIMEOUT = 5200;   // 2 missed pings + margin; single loss must not drop the link
 
-const unsigned long ACK_TIMEOUT = 280;             // interval between ACK retry rounds
-const int MAX_RETRIES = 6;                          // background ACK retry rounds before giving up
+const unsigned long ACK_TIMEOUT = 190;             // interval before single-packet ACK retry
+const int MAX_RETRIES = 1;                          // max background ACK retry packets (bounded live latency)
 const unsigned long BUTTON_DEBOUNCE_MS = 20;        // GPIO0 contact bounce filter
 
 // ============================================================================
@@ -291,6 +291,8 @@ extern uint8_t lastRxCommand;
 extern unsigned long lastCommandSeen;
 
 extern bool waitingForAck;
+extern bool debEdgePending;
+extern uint32_t lastButtonReleaseRawMs;
 extern bool ackOk;
 extern uint8_t pendingCommand;
 extern uint32_t pendingTarget;

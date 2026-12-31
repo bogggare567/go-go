@@ -12,7 +12,7 @@ PeerState peerTable[8];
 
 static bool peerAckCapable = false;
 static uint8_t noAckCmdStreak = 0;
-static const uint8_t LEGACY_NO_ACK_STREAK = 4;
+static const uint8_t LEGACY_NO_ACK_STREAK = 3;
 
 void IRAM_ATTR loraSetFlag() {
   loraEventFlag = true;
@@ -413,7 +413,9 @@ void sendHeartbeat() {
   // Jittered interval: a fixed 2 s cycle drifts into alignment with the
   // gateway's 2 s beacon and the packets then collide in bursts.
   static unsigned long pingJitter = 0;
-  if ((uint32_t)(now - (uint32_t)lastPingTime) >= PING_INTERVAL + pingJitter) {
+  // Never transmit a background PING over a command ACK, during debounce, or inside the click window.
+  bool quietAroundButton = debEdgePending || (uint32_t)(now - lastButtonReleaseRawMs) < 320UL;
+  if (!waitingForAck && !quietAroundButton && (uint32_t)(now - (uint32_t)lastPingTime) >= PING_INTERVAL + pingJitter) {
     pingJitter = (unsigned long)random(0, 500);
     if (sendPacket(PKT_PING, pairedRxId ? pairedRxId : 0xFFFFFFFF, 0)) {
       lastPingTime = now;
@@ -460,10 +462,8 @@ void retryPendingAck() {
 
   if (retryCount < MAX_RETRIES) {
     retryCount++;
-    // Re-send with the exact same counter: the gateway dedupes if the command
-    // already arrived and re-ACKs, and a new gateway execution never happens.
-    // Copies run back-to-back in RadioLib (spaced by LoRa airtime, no extra delay).
-    transmitPacket(pendingCommand, pendingTarget, 0, pendingCommandCounter);
+    // One retry copy with the same counter (gateway dedupes and re-ACKs).
+    // Bounded retry budget keeps worst-case command delay short on stage.
     transmitPacket(pendingCommand, pendingTarget, 0, pendingCommandCounter);
     lastTxTime = (unsigned long)millis();
     return;

@@ -155,7 +155,7 @@ settings_src = open(os.path.join(REPO, "settings.cpp"), encoding="utf-8").read()
 mv = re.search(r'#define\s+GOGO_VERSION\s+"([^"]+)"', cfg_h)
 check("config.h defines GOGO_VERSION", mv is not None)
 code_ver = mv.group(1) if mv else ""
-check("config.h GOGO_VERSION is v16.20", code_ver == "v16.20", code_ver)
+check("config.h GOGO_VERSION is v16.21-rc1 (candidate)", code_ver == "v16.21-rc1", code_ver)
 check("DEBUG_SERIAL is 0 in release config", "#define DEBUG_SERIAL 0" in cfg_h)
 
 vj_path = os.path.join(REPO, "firmware", "version.json")
@@ -167,7 +167,7 @@ except Exception as e:
     vj_err = str(e)
 check("firmware/version.json is valid JSON (with spaces/newlines)", isinstance(vj, dict))
 if isinstance(vj, dict):
-    check("version.json version matches GOGO_VERSION", vj.get("version") == code_ver,
+    check("version.json keeps stable v16.20 while candidate version differs", vj.get("version") == "v16.20" and vj.get("version") != code_ver,
           f"{vj.get('version')} vs {code_ver}")
     u = urlparse(vj.get("url", "")) if isinstance(vj.get("url"), str) else None
     check("version.json url is https on soundkorb.ru/go-go app path",
@@ -182,7 +182,7 @@ compact_vj = json.dumps(vj if vj is not None else {}, separators=(",", ":"))
 try:
     parsed_compact = json.loads(compact_vj)
     check("compact (no-space) serialization of manifest parses in Python mirror",
-          parsed_compact.get("version") == code_ver)
+          parsed_compact.get("version") == vj.get("version"))
 except Exception:
     check("compact (no-space) serialization of manifest parses in Python mirror", False)
 

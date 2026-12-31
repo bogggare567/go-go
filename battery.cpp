@@ -9,10 +9,13 @@ void ledWrite(bool on) {
 #endif
 }
 
+static bool actionFlashActive = false;
+static uint32_t actionFlashStart = 0;
+
 void blinkLedOnce() {
-  ledWrite(true);
-  delay(45);
-  ledWrite(false);
+  // Non-blocking 45 ms LED confirmation: executed by updateLed() on subsequent loop passes.
+  actionFlashActive = true;
+  actionFlashStart = (uint32_t)millis();
 }
 
 // ============================================================================
@@ -128,7 +131,18 @@ static bool morsePlaying(unsigned long now) {
 }
 
 void updateLed() {
-  unsigned long now = millis();
+  unsigned long now = (unsigned long)(uint32_t)millis();
+
+  if (actionFlashActive) {
+    if ((uint32_t)(now - (unsigned long)actionFlashStart) < 45UL) {
+      ledWrite(true);
+      return;
+    }
+    actionFlashActive = false;
+    ledState = false;
+    ledWrite(false);
+    lastLedToggle = now;
+  }
 
   if (morsePlaying(now)) return;
 

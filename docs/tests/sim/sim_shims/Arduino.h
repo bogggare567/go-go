@@ -45,27 +45,34 @@
 #define abs(x) ((x) > 0 ? (x) : -(x))
 #endif
 
-// Arduino String backed by std::string (host only; heap usage measured separately on real code).
+// Arduino String backed by std::string (host only; tracks live String object count per library).
+void simStringTrack(long delta);
+void simStringBytesTrack(long long delta);
 class String {
  public:
-  String() = default;
-  String(const char* s) : s_(s ? s : "") {}
-  String(const std::string& s) : s_(s) {}
-  String(char c) : s_(1, c) {}
-  String(int v) { char b[32]; snprintf(b, sizeof(b), "%d", v); s_ = b; }
-  String(unsigned int v) { char b[32]; snprintf(b, sizeof(b), "%u", v); s_ = b; }
-  String(long v) { char b[32]; snprintf(b, sizeof(b), "%ld", v); s_ = b; }
-  String(unsigned long v) { char b[32]; snprintf(b, sizeof(b), "%lu", v); s_ = b; }
-  String(long long v) { char b[40]; snprintf(b, sizeof(b), "%lld", v); s_ = b; }
-  String(unsigned long long v) { char b[40]; snprintf(b, sizeof(b), "%llu", v); s_ = b; }
-  String(float v, unsigned char decimals = 2) { char b[48]; snprintf(b, sizeof(b), "%.*f", (int)decimals, (double)v); s_ = b; }
-  String(double v, unsigned char decimals) { char b[48]; snprintf(b, sizeof(b), "%.*f", (int)decimals, v); s_ = b; }
+  String() : s_(), trackedCap_(s_.capacity()) { simStringTrack(1); simStringBytesTrack((long long)trackedCap_); }
+  String(const String& o) : s_(o.s_), trackedCap_(s_.capacity()) { simStringTrack(1); simStringBytesTrack((long long)trackedCap_); }
+  String(String&& o) noexcept : s_(std::move(o.s_)), trackedCap_(s_.capacity()) { simStringTrack(1); simStringBytesTrack((long long)trackedCap_); }
+  String& operator=(const String& o) { s_ = o.s_; syncBytes(); return *this; }
+  String& operator=(String&& o) noexcept { s_ = std::move(o.s_); syncBytes(); return *this; }
+  ~String() { simStringTrack(-1); simStringBytesTrack(-(long long)trackedCap_); }
+  String(const char* s) : s_(s ? s : ""), trackedCap_(s_.capacity()) { simStringTrack(1); simStringBytesTrack((long long)trackedCap_); }
+  String(const std::string& s) : s_(s), trackedCap_(s_.capacity()) { simStringTrack(1); simStringBytesTrack((long long)trackedCap_); }
+  String(char c) : s_(1, c), trackedCap_(s_.capacity()) { simStringTrack(1); simStringBytesTrack((long long)trackedCap_); }
+  String(int v) : trackedCap_(0) { char b[32]; snprintf(b, sizeof(b), "%d", v); s_ = b; syncBytes(); simStringTrack(1); simStringBytesTrack((long long)trackedCap_); }
+  String(unsigned int v) : trackedCap_(0) { char b[32]; snprintf(b, sizeof(b), "%u", v); s_ = b; syncBytes(); simStringTrack(1); simStringBytesTrack((long long)trackedCap_); }
+  String(long v) : trackedCap_(0) { char b[32]; snprintf(b, sizeof(b), "%ld", v); s_ = b; syncBytes(); simStringTrack(1); simStringBytesTrack((long long)trackedCap_); }
+  String(unsigned long v) : trackedCap_(0) { char b[32]; snprintf(b, sizeof(b), "%lu", v); s_ = b; syncBytes(); simStringTrack(1); simStringBytesTrack((long long)trackedCap_); }
+  String(long long v) : trackedCap_(0) { char b[40]; snprintf(b, sizeof(b), "%lld", v); s_ = b; syncBytes(); simStringTrack(1); simStringBytesTrack((long long)trackedCap_); }
+  String(unsigned long long v) : trackedCap_(0) { char b[40]; snprintf(b, sizeof(b), "%llu", v); s_ = b; syncBytes(); simStringTrack(1); simStringBytesTrack((long long)trackedCap_); }
+  String(float v, unsigned char decimals = 2) : trackedCap_(0) { char b[48]; snprintf(b, sizeof(b), "%.*f", (int)decimals, (double)v); s_ = b; syncBytes(); simStringTrack(1); simStringBytesTrack((long long)trackedCap_); }
+  String(double v, unsigned char decimals) : trackedCap_(0) { char b[48]; snprintf(b, sizeof(b), "%.*f", (int)decimals, v); s_ = b; syncBytes(); simStringTrack(1); simStringBytesTrack((long long)trackedCap_); }
 
   const char* c_str() const { return s_.c_str(); }
   size_t length() const { return s_.size(); }
   bool isEmpty() const { return s_.empty(); }
-  void reserve(size_t n) { s_.reserve(n); }
-  void clear() { s_.clear(); }
+  void reserve(size_t n) { s_.reserve(n); syncBytes(); }
+  void clear() { s_.clear(); syncBytes(); }
   bool equalsIgnoreCase(const String& o) const {
     if (s_.size() != o.s_.size()) return false;
     for (size_t i = 0; i < s_.size(); ++i) {
@@ -78,10 +85,10 @@ class String {
   }
   bool startsWith(const String& p) const { return s_.rfind(p.s_, 0) == 0; }
 
-  String& operator+=(const String& o) { s_ += o.s_; return *this; }
-  String& operator+=(const char* c) { if (c) s_ += c; return *this; }
-  String& operator+=(char c) { s_ += c; return *this; }
-  String& operator=(const char* c) { s_ = c ? c : ""; return *this; }
+  String& operator+=(const String& o) { s_ += o.s_; syncBytes(); return *this; }
+  String& operator+=(const char* c) { if (c) s_ += c; syncBytes(); return *this; }
+  String& operator+=(char c) { s_ += c; syncBytes(); return *this; }
+  String& operator=(const char* c) { s_ = c ? c : ""; syncBytes(); return *this; }
   String operator+(const String& o) const { return String(s_ + o.s_); }
   String operator+(const char* c) const { return String(s_ + (c ? c : "")); }
   bool operator==(const String& o) const { return s_ == o.s_; }
@@ -91,7 +98,12 @@ class String {
   char operator[](size_t i) const { return s_[i]; }
 
  private:
+  void syncBytes() {
+    size_t c = s_.capacity();
+    if (c != trackedCap_) { simStringBytesTrack((long long)c - (long long)trackedCap_); trackedCap_ = c; }
+  }
   std::string s_;
+  size_t trackedCap_ = 0;
 };
 
 inline String operator+(const char* a, const String& b) { return String(a ? a : "") + b; }
