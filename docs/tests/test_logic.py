@@ -155,7 +155,7 @@ settings_src = open(os.path.join(REPO, "settings.cpp"), encoding="utf-8").read()
 mv = re.search(r'#define\s+GOGO_VERSION\s+"([^"]+)"', cfg_h)
 check("config.h defines GOGO_VERSION", mv is not None)
 code_ver = mv.group(1) if mv else ""
-check("config.h GOGO_VERSION is v16.21-rc2 (candidate)", code_ver == "v16.21-rc2", code_ver)
+check("config.h GOGO_VERSION is v16.21-rc3 (candidate)", code_ver == "v16.21-rc3", code_ver)
 check("DEBUG_SERIAL is 0 in release config", "#define DEBUG_SERIAL 0" in cfg_h)
 
 vj_path = os.path.join(REPO, "firmware", "version.json")

@@ -256,7 +256,7 @@ check('static HTML wRangeSafe note equals T.wRangeSafe RU verbatim (no divergenc
 
 // 8. Version macro and no hardcoded rc1 in panel; C++ server guard placement before Update.begin.
 const cfg = fs.readFileSync(path.join(repo, 'config.h'), 'utf8');
-check('config.h defines GOGO_VERSION "v16.21-rc2"', cfg.includes('#define GOGO_VERSION "v16.21-rc2"'));
+check('config.h defines GOGO_VERSION "v16.21-rc3"', cfg.includes('#define GOGO_VERSION "v16.21-rc3"'));
 check('web_html.h has NO hardcoded rc1 version strings', !html.includes('16.21-rc1'));
 
 const webCpp = fs.readFileSync(path.join(repo, 'web_ui.cpp'), 'utf8');

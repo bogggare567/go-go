@@ -322,6 +322,7 @@ mRtStopBtn:['Остановлено кнопкой пульта — обычны
 mRtStopManual:['Тест остановлен — обычный режим','Test stopped — normal mode'],
 mRtStopTmo:['Тест остановлен по таймауту — обычный режим','Test stopped on timeout — normal mode'],
 mRtNetErr:['Связь с пультом прервалась. Тест на плате сам завершится или остановится по таймауту.','Connection to remote lost. The test on the board finishes or stops by timeout automatically.'],
+mRtOfflineHint:['Связь потеряна — дождитесь возврата связи с пультом.','Connection lost — wait for link to the remote to return.'],mRtStoppedNoSave:['Тест остановлен — для записи сделайте новую полную серию.','Test stopped — run a new full series to record a point.'],
 mRtEmpty:['Пока нет точек — сделайте первую пробу','No points yet — run the first probe'],
 mRtClearConfirm:['Удалить все записанные точки замера? Это действие нельзя отменить.','Delete all recorded measurement points? This cannot be undone.'],
 lRtLoss:['Потери, %','Loss, %'],lRtRtt:['RTT медиана, мс','RTT median, ms'],lRtRssi:['RSSI своего приёма, dBm','Own RX RSSI, dBm'],
@@ -396,7 +397,7 @@ if(oscOut)h+=kv('WiFi',s.wifi?('<b class="ok">'+s.ip+'</b>'):'<b class="bad">'+t
 +kv(t('lOscTarget'),s.osc);
 h+=kv(t('lBattery'),s.batt>=0?s.batt+'%':'USB')+kv(t('lDeviceId'),s.id);
 document.getElementById('stat').innerHTML=h;
-let qt=document.getElementById('qtarget');if(qt)qt.textContent=s.osc;}catch(e){}}
+let qt=document.getElementById('qtarget');if(qt)qt.textContent=s.osc;if(typeof rtOffline!=='undefined'&&rtOffline){rtKickPoll();}}catch(e){}}
 async function loadCfg(){cfg=await(await fetch('/api/config')).json();
 let r=document.getElementById('region');r.innerHTML=cfg.regions.map((n,i)=>'<option value="'+i+'">'+n+'</option>').join('');
 r.value=cfg.region;fillChan();
@@ -564,7 +565,7 @@ else m.textContent=t('mErrorShort')+': '+(j.err||r.status);}
 catch(e){m.textContent=t('mRebootingDev');}}
 
 // --- Service range & response tester UI (local panel only; offline storage) ---
-var rtPoints=[], rtSt=null, rtFwVer='', rtPolling=false, rtPollFails=0, rtBusyCmd=false;
+var rtPoints=[], rtSt=null, rtFwVer='', rtPolling=false, rtPollFails=0, rtBusyCmd=false, rtOffline=false;
 var rtAwaiting=false, rtWatchResultId=0, rtFreshReady=false, rtSavedForResultId=-1, rtHintState='first';
 function rtEsc(v){return String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
 function rtParseDistance(v){
@@ -663,17 +664,21 @@ function rtRenderSaveControls(){
   var st=rtSt;
   var btn=document.getElementById('rtSavePointBtn');
   var hint=document.getElementById('rtSaveHint');
-  var okToSave = !rtBusyCmd && d!==null && rtFreshReady && st && st.complete===1 && st.resultId!==rtSavedForResultId && st.ok>=0 && !st.active;
+  var okToSave = !rtOffline && !rtBusyCmd && d!==null && rtFreshReady && st && st.complete===1 && st.resultId!==rtSavedForResultId && st.ok>=0 && !st.active;
   if(btn)btn.disabled=!okToSave;
   if(!hint)return;
   if(okToSave){
     hint.textContent=t('mRtReadyToSave');
+  }else if(rtOffline){
+    hint.textContent=t('mRtOfflineHint');
   }else if(d===null){
     hint.textContent=t('mRtBadDist');
   }else if(rtHintState==='saved'){
     hint.textContent=t('mRtJustSaved');
-  }else if(rtHintState==='changed' || (!rtFreshReady && st && st.done>0 && !st.active)){
+  }else if(rtHintState==='changed'){
     hint.textContent=t('mRtChangedDist');
+  }else if(st && !st.active && (st.reason==='stop'||st.reason==='button'||st.reason==='timeout')){
+    hint.textContent=t('mRtStoppedNoSave');
   }else{
     hint.textContent=t('mRtFirst');
   }
@@ -697,19 +702,23 @@ function rtRenderPoints(){
 }
 function rtRenderAll(){
   var st=rtSt;
-  var active = !!(st && st.active);
+  var active = !!(st && st.active) && !rtOffline;
   var sBtn=document.getElementById('rtSingleBtn'), mBtn=document.getElementById('rtSeriesBtn'), stopB=document.getElementById('rtStopBtn');
-  if(sBtn)sBtn.disabled = active || rtBusyCmd || (st && st.canStart===0);
-  if(mBtn)mBtn.disabled = active || rtBusyCmd || (st && st.canStart===0);
+  if(sBtn)sBtn.disabled = rtOffline || active || rtBusyCmd || !st || (st && st.canStart===0);
+  if(mBtn)mBtn.disabled = rtOffline || active || rtBusyCmd || !st || (st && st.canStart===0);
   if(stopB)stopB.disabled = !active;
+  var rc=document.getElementById('rangeCard');
+  if(rc)rc.style.borderColor = rtOffline ? 'rgba(212,184,150,.75)' : '';
   var rh=document.getElementById('rtReadyHint');
   if(rh){
-    if(st && st.canStart===0 && !active) rh.textContent=t('mRtNeedMode');
+    if(st && st.canStart===0 && !active && !rtOffline) rh.textContent=t('mRtNeedMode');
     else rh.textContent='';
   }
   var sl=document.getElementById('rtStatusLine');
   if(sl){
-    if(active){
+    sl.style.color = rtOffline ? '#d4b896' : '';
+    if(rtOffline){ sl.textContent=t('mRtNetErr'); }
+    else if(active){
       if(st.total===1)sl.textContent=t('mRtRunSingle');
       else sl.textContent=t('mRtRunSeries')+' '+(st.done+1)+t('mRtOf')+st.total+'…';
     }else if(st && st.done>0){
@@ -721,8 +730,8 @@ function rtRenderAll(){
     if(st && (st.done>0 || st.active)){
       var hasOk=st.ok>0;
       var h=kv(t('lRtLoss'), st.lossPct+'%');
-      h+=kv(t('lRtRtt'), hasOk?st.rttMed:'—');
-      if(hasOk && st.total>1)h+=kv('RTT min–max', st.rttMin+'–'+st.rttMax+' мс');
+      h+=kv(t('lRtRtt'), (hasOk && st.rttMed>0)?st.rttMed:'—');
+      if(hasOk && st.total>1 && st.rttMax>0)h+=kv('RTT min–max', st.rttMin+'–'+st.rttMax+' мс');
       if(st.hasMetrics){
         h+=kv(t('lRtRssi'), st.rssi+' dBm');
         h+=kv(t('lRtSnr'), rtFmtSnr(st.snr)+' dB');
@@ -733,8 +742,9 @@ function rtRenderAll(){
     }else met.innerHTML='';
   }
   var rl=document.getElementById('rtReasonLine');
-  if(rl && st && !st.active){
-    if(st.reason==='button')rl.textContent=t('mRtStopBtn');
+  if(rl){
+    if(rtOffline || (st && st.active) || !st)rl.textContent='';
+    else if(st.reason==='button')rl.textContent=t('mRtStopBtn');
     else if(st.reason==='stop')rl.textContent=t('mRtStopManual');
     else if(st.reason==='timeout')rl.textContent=t('mRtStopTmo');
     else rl.textContent='';
@@ -770,6 +780,8 @@ async function rtPollOnce(){
   try{
     var r=await fetch('/api/rangetest');
     var s=await r.json();
+    if(!r.ok || !s || typeof s.active==='undefined')throw new Error('bad range status');
+    rtOffline=false;
     rtApplyStatus(s);
     rtPollFails=0;
     rtRenderAll();
@@ -777,20 +789,16 @@ async function rtPollOnce(){
     else{rtPolling=false;}
   }catch(e){
     rtPollFails++;
-    if(rtPollFails<8){rtSchedulePoll(600);}
-    else{
-      rtPolling=false; rtAwaiting=false; rtFreshReady=false;
-      var sl=document.getElementById('rtStatusLine');
-      if(sl)sl.textContent=t('mRtNetErr');
-      rtRenderSaveControls();
-    }
+    rtOffline=true; rtFreshReady=false;
+    if(rtPollFails<8){rtRenderAll();rtSchedulePoll(600);}
+    else{rtPolling=false; rtAwaiting=false; rtRenderAll();}
   }
 }
 function rtKickPoll(){
   if(!rtPolling){rtPolling=true;rtPollFails=0;rtPollOnce();}
 }
 async function rtStart(kind){
-  if(rtBusyCmd)return;
+  if(rtBusyCmd||rtOffline)return;
   rtBusyCmd=true;
   var sl=document.getElementById('rtStatusLine');
   if(sl)sl.textContent=t('mRtRunSingle');
@@ -803,6 +811,7 @@ async function rtStart(kind){
       rtFreshReady=false;
       rtHintState='running';
       rtBusyCmd=false;
+      var rl=document.getElementById('rtReasonLine');if(rl)rl.textContent='';
       rtRenderAll();
       rtKickPoll();
       return;
@@ -815,10 +824,17 @@ async function rtStart(kind){
   rtRenderAll();
 }
 async function rtStop(){
-  try{await fetch('/api/rangetest?action=stop',{method:'POST'});}catch(e){}
+  if(rtOffline)return;
+  var stopB=document.getElementById('rtStopBtn');if(stopB)stopB.disabled=true;
+  try{
+    var r=await fetch('/api/rangetest?action=stop',{method:'POST'});
+    if(!r.ok)throw new Error('stop failed');
+  }catch(e){
+    rtOffline=true; rtFreshReady=false; rtRenderAll(); return;
+  }
   rtAwaiting=false;
   rtFreshReady=false;
-  rtKickPoll();
+  if(rtPolling){rtPollOnce();}else{rtKickPoll();}
 }
 function rtOnDistInput(){rtFreshReady=false;rtHintState=(rtSt&&rtSt.done>0)?'changed':'first';rtRenderSaveControls();}
 function rtSavePoint(){

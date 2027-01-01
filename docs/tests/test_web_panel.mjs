@@ -320,6 +320,80 @@ const flush = () => new Promise((r) => setImmediate(r));
   check('confirmed clear empties recorded points', env2.ctx.rtPoints.length === 0);
 }
 
+// 8. Range tester offline indicator (immediate honest net error + disabled Stop), auto-recovery on link back, stale reason cleared on new run, stopped hint.
+{
+  let phase = 'running';
+  const runningObj = { active: 1, done: 12, total: 20, ok: 11, lost: 1, lossPct: 8.3, rttMed: 0, rttMin: 0, rttMax: 0, hasMetrics: 1, rssi: -62, snr: 9, gwRssi: -62, gwSnr: 9, complete: 0, resultId: 4, reason: 'start', canStart: 1, paired: 1 };
+  const stoppedObj = { active: 0, done: 12, total: 20, ok: 9, lost: 3, lossPct: 25, rttMed: 95, rttMin: 80, rttMax: 120, hasMetrics: 1, rssi: -65, snr: 8.5, gwRssi: -66, gwSnr: 8, complete: 0, resultId: 4, reason: 'button', canStart: 1, paired: 1 };
+  const newRunObj = { active: 1, done: 1, total: 20, ok: 1, lost: 0, lossPct: 0, rttMed: 0, rttMin: 0, rttMax: 0, hasMetrics: 1, rssi: -64, snr: 9, gwRssi: -64, gwSnr: 9, complete: 0, resultId: 4, reason: 'start', canStart: 1, paired: 1 };
+  const env = makeEnv(async (url, opts, def, calls) => {
+    const u = String(url);
+    calls.push({ url: u, opts });
+    if (u === '/api/rangetest') {
+      if (phase === 'offline') throw new TypeError('Failed to fetch');
+      const obj = phase === 'reconnected-stopped' ? stoppedObj : (phase === 'new-series-running' ? newRunObj : runningObj);
+      return { ok: true, status: 200, json: async () => obj, text: async () => JSON.stringify(obj) };
+    }
+    if (u.startsWith('/api/rangetest?action=')) {
+      return { ok: true, status: 200, json: async () => ({ ok: true }), text: async () => '{"ok":true}' };
+    }
+    if (u.startsWith('/api/config')) return { ok: true, status: 200, json: async () => ({ mode: 2, out: 1, region: 0, freqAuto: false, chan: 1, oscIp: '192.168.1.50', oscPort: 53000, go: '/go', panic: '/panic', goKey: 44, panicKey: 41, ssid: '', regions: ['EU868'], channels: [864.1], keys: [{ c: 44, n: 'Space' }] }), text: async () => '' };
+    if (u.startsWith('/api/status')) return { ok: true, status: 200, json: async () => ({ name: 'GO-GO', ver: 'v16.21-rc3', modeName: 'LoRa TX', mode: 2, link: true, region: 'RU864', freq: 868.1, rssi: -60, snr: 9, batt: 80, id: '1' }), text: async () => '' };
+    return { ok: true, status: 200, json: async () => ({}), text: async () => 'OK' };
+  });
+  await flush();
+  check('online running series: Stop enabled and status shows running probe',
+    env.getEl('rtStopBtn').disabled === false && env.getEl('rtStatusLine').textContent.includes('Идёт проба'));
+  check('active series never shows phantom RTT 0 or 0-0 min-max before median computed',
+    !env.getEl('rtMetrics').innerHTML.includes('0–0') && env.getEl('rtMetrics').innerHTML.includes('—'));
+
+  phase = 'offline';
+  for (let i = 0; i < 8; i++) await env.ctx.rtPollOnce();
+  await flush();
+  check('1st failed range poll immediately shows honest connection-lost status (no stale running progress)',
+    env.getEl('rtStatusLine').textContent.includes('Связь с пультом прервалась') && !env.getEl('rtStatusLine').textContent.includes('Идёт проба'));
+  check('during network outage Stop/Start/Save buttons are all disabled (no false active Stop button)',
+    env.getEl('rtStopBtn').disabled === true && env.getEl('rtSeriesBtn').disabled === true &&
+    env.getEl('rtSingleBtn').disabled === true && env.getEl('rtSavePointBtn').disabled === true);
+
+  const stopPostsBefore = env.calls.filter((c) => String(c.url).includes('action=stop')).length;
+  await env.ctx.rtStop();
+  await flush();
+  check('rtStop() while offline does not send POST stop request',
+    env.calls.filter((c) => String(c.url).includes('action=stop')).length === stopPostsBefore);
+
+  phase = 'reconnected-stopped';
+  await env.ctx.poll();
+  await flush();
+  check('after link returns, normal poll() auto-resumes range polling without page reload',
+    env.getEl('rtStatusLine').textContent.includes('Дошло 9 из 20') && !env.getEl('rtStatusLine').textContent.includes('Связь с пультом прервалась'));
+  check('recovered board reason=button shows button-stop reason and enables Start new series, still blocks partial save',
+    env.getEl('rtReasonLine').textContent.includes('Остановлено кнопкой пульта') &&
+    env.getEl('rtSeriesBtn').disabled === false && env.getEl('rtSavePointBtn').disabled === true);
+
+  phase = 'new-series-running';
+  await env.ctx.rtStart('series');
+  await flush();
+  await env.ctx.rtPollOnce();
+  await flush();
+  check('starting a brand-new series clears previous stop reason line and re-enables Stop',
+    env.getEl('rtStatusLine').textContent.includes('Идёт проба') && env.getEl('rtReasonLine').textContent === '' &&
+    env.getEl('rtStopBtn').disabled === false);
+
+  // Stopped series save hint explains stop, never falsely blames distance change
+  const envS = makeEnv();
+  await flush();
+  envS.getEl('rtDist').value = '30';
+  envS.ctx.rtApplyStatus({ active: 0, done: 5, total: 20, ok: 4, lost: 1, lossPct: 20, rttMed: 100, rttMin: 90, rttMax: 110, hasMetrics: 1, rssi: -64, snr: 9, gwRssi: -64, gwSnr: 9, complete: 0, resultId: 8, reason: 'stop', canStart: 1, paired: 1 });
+  envS.ctx.rtRenderAll();
+  check('user-stopped incomplete series shows stopped hint (not false "distance changed" hint) and disabled record',
+    envS.getEl('rtSaveHint').textContent.includes('Тест остановлен') && !envS.getEl('rtSaveHint').textContent.includes('Расстояние изменилось') &&
+    envS.getEl('rtSavePointBtn').disabled === true);
+
+  env.ctx.rtStopPolling();
+  envS.ctx.rtStopPolling();
+}
+
 if (failures) {
   console.error(`\nFAIL - ${failures} web panel JS check(s) failed`);
   process.exit(1);

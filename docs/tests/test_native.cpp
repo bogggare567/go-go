@@ -218,8 +218,8 @@ int main(int argc, char** argv) {
   check("config.h exists and defines GOGO_VERSION", cfg.find("#define GOGO_VERSION \"") != std::string::npos);
   size_t vp = cfg.find("#define GOGO_VERSION \"");
   std::string codeVer = vp == std::string::npos ? "" : cfg.substr(vp + 22, cfg.find('"', vp + 22) - (vp + 22));
-  check("config.h GOGO_VERSION is v16.21-rc2 and DEBUG_SERIAL is 0",
-        codeVer == "v16.21-rc2" && cfg.find("#define DEBUG_SERIAL 0") != std::string::npos);
+  check("config.h GOGO_VERSION is v16.21-rc3 and DEBUG_SERIAL is 0",
+        codeVer == "v16.21-rc3" && cfg.find("#define DEBUG_SERIAL 0") != std::string::npos);
   char manifestVer[64] = {0};
   check("firmware/version.json is non-empty and version parses",
         !verJsonRaw.empty() && gogo::jsonGetString(verJsonRaw.c_str(), "version", manifestVer, sizeof(manifestVer)));
