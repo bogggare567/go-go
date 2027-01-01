@@ -1,0 +1,93 @@
+IPv4 validation (strict)
+  ok    accepts 192.168.1.100
+  ok    accepts 0.0.0.0 and 255.255.255.255
+  ok    rejects >255 octet (256.1.1.1)
+  ok    rejects trailing garbage (1.2.3.4abc)
+  ok    rejects 5th octet (1.2.3.4.5)
+  ok    rejects trailing space
+  ok    rejects leading space ( 1.2.3.4)
+  ok    rejects leading plus sign (+1.2.3.4)
+  ok    rejects negative octet
+  ok    rejects leading-zero octet 01
+  ok    rejects missing octet (1.2.3)
+  ok    rejects trailing dot
+  ok    rejects double dot (1..3.4)
+  ok    rejects empty / null
+Port & integer text validation
+  ok    accepts 53000 and bounds 1..65535
+  ok    rejects port 0 and 65536
+  ok    rejects '12abc' and '53000abc'
+  ok    rejects empty, negative and signed ports
+  ok    parseLongStrict rejects overflow, signs and tails
+  ok    parseLongStrict enforces range bounds
+OSC address validation
+  ok    accepts /go and /panic and /cue/1/go
+  ok    rejects missing leading slash ('go')
+  ok    rejects bare slash, empty and spaces
+  ok    rejects OSC wildcard chars
+  ok    rejects >31 char address (32 chars)
+  ok    exact 31-char boundary fits 32-byte config buffer
+Mode / output / keycode bounds
+  ok    mode bounds 0..3 (mode=99 rejected)
+  ok    output bounds 0..1
+  ok    keycode rejects 0, accepts Space 0x2C, rejects >0xE7
+Region grid counts & new-region channel bounds
+  ok    gridCountForSpan matches firmware grids for all 8 regions
+  ok    IN865 grid (10 ch) rejects chan=10 while EU868 grid (35 ch) allows it
+  ok    max grid count never exceeds 255
+OTA manifest URL allowlist (exact host)
+  ok    allows soundkorb.ru and www.soundkorb.ru https URLs
+  ok    allows project GitHub raw / release URL
+  ok    rejects plain http
+  ok    rejects arbitrary https host (SSRF)
+  ok    rejects lookalike host suffix soundkorb.ru.evil.com
+  ok    rejects userinfo @ spoof and non-default ports
+  ok    rejects foreign GitHub repo path and empty/null url
+  ok    rejects URLs with spaces or control characters
+JSON manifest parser (whitespace, escapes, exact key tokens)
+  ok    parses pretty-printed version with spaces
+  ok    parses url with space before colon
+  ok    parses sha256
+  ok    parses numeric size
+  ok    tabs/CR/newlines around ':' and value all work
+  ok    compact JSON also parses
+  ok    does not match substring/prefix keys (versionName, app_version)
+  ok    does not match value text {"note":"version":"oops"}
+  ok    ignores escaped \"version\":\"v2\" inside neighbor value
+  ok    neighbor string with \u escape before version key never desyncs parser
+  ok    ignores nested object version before top-level version
+  ok    decodes escaped quotes and backslashes in value
+  ok    missing key returns false and clears out
+  ok    non-string value returns false and clears out
+  ok    unterminated string returns false without OOB
+  ok    truncated JSON missing closing brace rejected
+  ok    bad escape \q returns false and clears out
+  ok    trailing backslash before NUL returns false without OOB
+  ok    null arguments and zero buffer size are safe
+  ok    refuses silent truncation into tiny buffer and clears it
+  ok    exact-fit buffer (6 chars + NUL) succeeds
+  ok    jsonGetUint overflow rejected
+Firmware OTA semver comparison (strict newer-only rule)
+  ok    latest v16.20 is NOT newer than cur v16.21-rc2 (downgrade blocked)
+  ok    latest v16.22 IS newer than cur v16.20 (stable upgrade allowed)
+  ok    latest v16.20 equals cur v16.20 (not newer -> no OTA install)
+  ok    latest v16.21-rc2 IS newer than cur v16.21-rc1 (rc bump allowed)
+  ok    release v16.21 IS newer than prerelease v16.21-rc2 (semver release > rc)
+  ok    v16.21.0 release equals patch default and beats v16.21.0-rc2
+  ok    prerelease v16.21-rc2 is NOT newer than release v16.21
+  ok    numeric compare not lexicographic (v16.10 > v16.9)
+  ok    bare version without v prefix parses numerically
+  ok    malformed/empty/null remote versions NEVER count as newer (fail closed)
+Real shipped files consistency
+  ok    config.h exists and defines GOGO_VERSION
+  ok    config.h GOGO_VERSION is v16.21-rc2 and DEBUG_SERIAL is 0
+  ok    firmware/version.json is non-empty and version parses
+       code GOGO_VERSION = 'v16.21-rc2', manifest version = 'v16.20'
+  ok    version.json keeps stable v16.20 and differs from candidate GOGO_VERSION
+  ok    version.json notes is non-empty honest string
+  ok    version.json url is https://soundkorb.ru/firmware/go-go/go-go.bin and allowlisted
+  ok    version.json contains valid sha256
+  ok    real version.json re-serialized compact (no spaces) also parses
+  ok    version.json size matches firmware/go-go.bin byte count
+
+OK - 81 of 81 check(s) passed (0 failed)

@@ -1,0 +1,28 @@
+{
+  "version": "v16.21-rc2",
+  "candidate": true,
+  "gitSha": "be711cf81d149de1a7e1c8968e49d43b8ee9d7a6",
+  "runId": 53198434114,
+  "files": [
+    {
+      "file": "LoRa_soundkorb.ino.bin",
+      "size": 1754160,
+      "sha256": "499d511023e0e615cee943a285607f4f5fe80f951889b7a3e0654cf261928b82"
+    },
+    {
+      "file": "LoRa_soundkorb.ino.bootloader.bin",
+      "size": 19984,
+      "sha256": "6f232c4aafe7d21239a1c59404723ca2cfdca063ef73501a21126a8cef39f432"
+    },
+    {
+      "file": "LoRa_soundkorb.ino.partitions.bin",
+      "size": 3072,
+      "sha256": "1d9cca96de0fe07ad7fc0648b9878ddecd9ce565e38b589ad20fea698ed4c80c"
+    },
+    {
+      "file": "boot_app0.bin",
+      "size": 8192,
+      "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0"
+    }
+  ]
+}

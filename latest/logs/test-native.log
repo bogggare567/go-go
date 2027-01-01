@@ -67,11 +67,22 @@ JSON manifest parser (whitespace, escapes, exact key tokens)
   ok    refuses silent truncation into tiny buffer and clears it
   ok    exact-fit buffer (6 chars + NUL) succeeds
   ok    jsonGetUint overflow rejected
+Firmware OTA semver comparison (strict newer-only rule)
+  ok    latest v16.20 is NOT newer than cur v16.21-rc2 (downgrade blocked)
+  ok    latest v16.22 IS newer than cur v16.20 (stable upgrade allowed)
+  ok    latest v16.20 equals cur v16.20 (not newer -> no OTA install)
+  ok    latest v16.21-rc2 IS newer than cur v16.21-rc1 (rc bump allowed)
+  ok    release v16.21 IS newer than prerelease v16.21-rc2 (semver release > rc)
+  ok    v16.21.0 release equals patch default and beats v16.21.0-rc2
+  ok    prerelease v16.21-rc2 is NOT newer than release v16.21
+  ok    numeric compare not lexicographic (v16.10 > v16.9)
+  ok    bare version without v prefix parses numerically
+  ok    malformed/empty/null remote versions NEVER count as newer (fail closed)
 Real shipped files consistency
   ok    config.h exists and defines GOGO_VERSION
-  ok    config.h GOGO_VERSION is v16.21-rc1 and DEBUG_SERIAL is 0
+  ok    config.h GOGO_VERSION is v16.21-rc2 and DEBUG_SERIAL is 0
   ok    firmware/version.json is non-empty and version parses
-       code GOGO_VERSION = 'v16.21-rc1', manifest version = 'v16.20'
+       code GOGO_VERSION = 'v16.21-rc2', manifest version = 'v16.20'
   ok    version.json keeps stable v16.20 and differs from candidate GOGO_VERSION
   ok    version.json notes is non-empty honest string
   ok    version.json url is https://soundkorb.ru/firmware/go-go/go-go.bin and allowlisted
@@ -79,4 +90,4 @@ Real shipped files consistency
   ok    real version.json re-serialized compact (no spaces) also parses
   ok    version.json size matches firmware/go-go.bin byte count
 
-OK - 71 of 71 check(s) passed (0 failed)
+OK - 81 of 81 check(s) passed (0 failed)

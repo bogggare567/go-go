@@ -1,0 +1,57 @@
+util.cpp logic
+  ok   crc16_ccitt still uses init 0xFFFF, poly 0x1021 (mirrored below)
+  ok   crc16 of empty input is the init value
+  ok   crc16 is deterministic
+  ok   crc16 differs for different inputs
+  ok   crc16 differs for a single flipped bit (catches non-avalanching bugs)
+  ok   crc16 known vector '123456789' == 0x29B1 (standard CRC-16/CCITT-FALSE)
+  ok   util.cpp isValidIP delegates to strict gogo::isValidIPv4 (no loose sscanf)
+  ok   isValidIP accepts a normal address
+  ok   isValidIP accepts edges 0 and 255
+  ok   isValidIP rejects an octet > 255
+  ok   isValidIP rejects too few octets
+  ok   isValidIP rejects garbage
+  ok   isValidIP rejects empty string
+  ok   isValidIP rejects trailing letters (sscanf regression)
+  ok   isValidIP rejects 5th octet
+  ok   isValidIP rejects leading zeros
+  ok   isValidIP rejects spaces
+
+BLE key preset <-> browser capture map
+  ok   found KEY_OPTIONS[] in ble_hid.cpp
+  ok   parsed 11 presets from KEY_OPTIONS
+  ok   found HID_CODE literal table in web_html.h
+  ok   preset 'Space' (0x2C) is reachable via browser key capture
+  ok   preset 'Enter' (0x28) is reachable via browser key capture
+  ok   preset 'Esc' (0x29) is reachable via browser key capture
+  ok   preset 'Right' (0x4F) is reachable via browser key capture
+  ok   preset 'Left' (0x50) is reachable via browser key capture
+  ok   preset 'Up' (0x52) is reachable via browser key capture
+  ok   preset 'Down' (0x51) is reachable via browser key capture
+  ok   preset 'PgUp' (0x4B) is reachable via browser key capture
+  ok   preset 'PgDn' (0x4E) is reachable via browser key capture
+  ok   preset 'F5' (0x3E) is reachable via browser key capture
+  ok   preset 'B' (0x05) is reachable via browser key capture
+
+version, manifest and web validation guards
+  ok   config.h defines GOGO_VERSION
+  ok   config.h GOGO_VERSION is v16.21-rc2 (candidate)
+  ok   DEBUG_SERIAL is 0 in release config
+  ok   firmware/version.json is valid JSON (with spaces/newlines)
+  ok   version.json keeps stable v16.20 while candidate version differs
+  ok   version.json url is https on soundkorb.ru/go-go app path
+  ok   version.json notes is a non-empty current-release string
+  ok   version.json sha256/size present for verified OTA
+  ok   compact (no-space) serialization of manifest parses in Python mirror
+  ok   OTA_MANIFEST_URL points to soundkorb.ru version.json
+  ok   web_ui.cpp uses shared strict JSON reader (not no-space indexOf pattern)
+  ok   found handleConfigPost body
+  ok   all validation errors precede every save*/applyRadioFreq mutation (atomic POST)
+  ok   POST rejects channel index beyond new region grid via gridCountForRegion
+  ok   POST validates oscIp with strict gogo::isValidIPv4 and port with isValidPortText
+  ok   factoryReset runs clearAllSettings then restarts
+  ok   clearAllSettings clears osc/system/radio Preferences namespaces
+  ok   clearAllSettings enables STA before WiFi.disconnect(true, true) and calls wm.resetSettings()
+  ok   NVS load clamps mode/out/keycodes and radio region/bw/sf/cr
+
+OK - all 50 logic checks passed.
