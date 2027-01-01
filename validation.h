@@ -310,4 +310,68 @@ inline bool jsonGetUint(const char* json, const char* key, unsigned long* out) {
   return true;
 }
 
+// Firmware version comparison for vMAJOR.MINOR[.PATCH][-rcN] (semver-style for our tags).
+// Pure C strings, zero heap allocations. Malformed strings never compare as "newer".
+struct FwVersionParts {
+  unsigned long maj;
+  unsigned long min;
+  unsigned long patch;
+  unsigned long rc;
+  bool hasRc;
+};
+
+inline bool parseFwVersionNum(const char*& p, unsigned long& out) {
+  if (!p || *p < '0' || *p > '9') return false;
+  const char* start = p;
+  unsigned long v = 0;
+  while (*p >= '0' && *p <= '9') {
+    if (p - start >= 6) return false;
+    v = v * 10UL + (unsigned long)(*p - '0');
+    ++p;
+  }
+  if (p - start > 1 && *start == '0') return false;
+  out = v;
+  return true;
+}
+
+inline bool parseFwVersion(const char* s, FwVersionParts& out) {
+  if (!s) return false;
+  const char* p = s;
+  if (*p == 'v') ++p;
+  out = FwVersionParts{0, 0, 0, 0, false};
+  if (!parseFwVersionNum(p, out.maj) || *p != '.') return false;
+  ++p;
+  if (!parseFwVersionNum(p, out.min)) return false;
+  if (*p == '.') {
+    ++p;
+    if (!parseFwVersionNum(p, out.patch)) return false;
+  }
+  if (*p == '-') {
+    if (p[1] != 'r' || p[2] != 'c') return false;
+    p += 3;
+    if (!parseFwVersionNum(p, out.rc)) return false;
+    out.hasRc = true;
+  }
+  return *p == '\0';
+}
+
+// Returns <0 if a older than b, >0 if a newer than b, 0 if equal or either side malformed.
+// Numeric components compare numerically (v16.10 > v16.9); release > prerelease (v16.21 > v16.21-rc2);
+// two prereleases compare by rc number (v16.21-rc2 > v16.21-rc1). PATCH defaults to 0 (v16.21 == v16.21.0).
+inline int compareFwVersion(const char* a, const char* b) {
+  FwVersionParts x{0, 0, 0, 0, false}, y{0, 0, 0, 0, false};
+  if (!parseFwVersion(a, x) || !parseFwVersion(b, y)) return 0;
+  if (x.maj != y.maj) return x.maj < y.maj ? -1 : 1;
+  if (x.min != y.min) return x.min < y.min ? -1 : 1;
+  if (x.patch != y.patch) return x.patch < y.patch ? -1 : 1;
+  if (x.hasRc != y.hasRc) return x.hasRc ? -1 : 1;
+  if (x.hasRc && x.rc != y.rc) return x.rc < y.rc ? -1 : 1;
+  return 0;
+}
+
+// Online OTA may install ONLY what is strictly newer than the running version.
+inline bool isRemoteFwNewer(const char* latest, const char* cur) {
+  return compareFwVersion(latest, cur) > 0;
+}
+
 }  // namespace gogo

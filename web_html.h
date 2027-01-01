@@ -142,7 +142,7 @@ h3{font-weight:600;font-size:15px;letter-spacing:0;text-transform:none;color:var
 <div class="page" id="p2" style="display:none">
 <div class="card" id="rangeCard">
 <h3 data-t="hRangeTest">Тест дальности и отклика</h3>
-<div class="note" data-t="wRangeSafe">В тесте команды GO/PANIC не отправляются. Любое нажатие кнопки пульта сразу останавливает тест и возвращает обычный режим.</div>
+<div class="note" data-t="wRangeSafe">В тесте команды GO/PANIC не отправляются. Кнопка на пульте аварийно останавливает тест и выходит из Web Setup (WiFi платы выключается) — пульт сразу готов к обычной работе. Для обычной остановки жмите «Стоп теста» на этой странице.</div>
 <div class="warn" id="rtReadyHint"></div>
 <div class="bigbtns" style="margin-top:8px">
 <button class="btn" id="rtSingleBtn" onclick="rtStart('single')" data-t="bRtSingle">Послать пробу</button>
@@ -277,6 +277,7 @@ lConnected:['подключено','connected'],lWaiting:['ожидание','wa
 lNoNet:['нет сети','no network'],lOscTarget:['Цель OSC','OSC target'],lBattery:['Батарея','Battery'],lDeviceId:['ID устройства','Device ID'],
 mChecking:['Проверка…','Checking…'],mUpdAvail:['Доступно обновление: ','Update available: '],mInstalled:[' (установлено ',' (installed '],
 mUpToDate:['У вас последняя версия (','You have the latest version ('],mCheckFail:['Проверка не удалась','Check failed'],
+mNewerThanStable:['У вас установлена тестовая версия {cur} — новее стабильной на сайте ({latest}). Обновление не требуется.','You have test version {cur} installed — newer than the stable release on the site ({latest}). No update needed.'],
 mFlashing:['Загрузка и прошивка… не выключайте питание','Downloading & flashing… do not power off'],
 mDoneReboot:['Готово — перезагрузка','Done — rebooting'],mError:['ОШИБКА: ','FAILED: '],mRebootingDev:['Устройство перезагружается…','Device rebooting…'],
 oAuto:['Авто (RX выбирает, TX следует)','Auto (RX picks, TX follows)'],
@@ -304,7 +305,7 @@ err_default:['Настройки отклонены устройством. Пр
 lQPass:['Код QLab','QLab pass'],wWifiHint:['IP цели — адрес Mac с QLab в сети площадки, порт OSC по умолчанию 53000.','Target IP is the Mac with QLab on the venue network, default OSC port 53000.'],
 bOpenRange:['Тест дальности и отклика','Range & response test'],
 hRangeTest:['Тест дальности и отклика','Range & response test'],
-wRangeSafe:['В тесте команды GO/PANIC не отправляются. Любое нажатие кнопки пульта сразу останавливает тест и возвращает обычный режим.','Test probes never trigger GO/PANIC. Pressing the remote button immediately stops the test and returns to normal mode.'],
+wRangeSafe:['В тесте команды GO/PANIC не отправляются. Кнопка на пульте аварийно останавливает тест и выходит из Web Setup (WiFi платы выключается) — пульт сразу готов к обычной работе. Для обычной остановки жмите «Стоп теста» на этой странице.','Test probes never trigger GO/PANIC. The remote button emergency-stops the test and exits Web Setup (board WiFi turns off) — the remote is immediately ready for normal use. For a normal stop, use the Stop test button on this page.'],
 bRtSingle:['Послать пробу','Send single probe'],bRtSeries:['Серия 20 проб','20-probe series'],bRtStop:['Стоп теста','Stop test'],
 hRangeLog:['Точки замера','Measurement points'],lRtDist:['Расстояние в метрах','Distance in meters'],phRtDist:['например 25','e.g. 25'],
 lRtCond:['Условия','Conditions'],cLos:['Прямая видимость','Line of sight'],cWalls:['Стены','Walls'],cCrowd:['Зрители','Audience'],
@@ -406,20 +407,39 @@ for(let[i,v]of[['mode',cfg.mode],['out',cfg.out],['gokey',cfg.goKey],['pankey',c
 ['oscIp',cfg.oscIp],['oscPort',cfg.oscPort],['goAddr',cfg.go],['panAddr',cfg.panic],['ssid',cfg.ssid]])
 document.getElementById(i).value=v;
 vis();}
-let updReady=false;
-async function checkUpd(){updReady=false;
+function parseFwVer(s){
+if(typeof s!='string')return null;
+let m=s.match(/^v?(\d{1,6})\.(\d{1,6})(?:\.(\d{1,6}))?(?:-rc(\d{1,6}))?$/);
+if(!m)return null;
+for(let g of [m[1],m[2],m[3],m[4]]){if(g&&g.length>1&&g[0]=='0')return null;}
+return {maj:Number(m[1]),min:Number(m[2]),patch:m[3]?Number(m[3]):0,rc:m[4]!==undefined?Number(m[4]):null};}
+function compareFwVer(a,b){
+let x=parseFwVer(a),y=parseFwVer(b);if(!x||!y)return 0;
+if(x.maj!==y.maj)return x.maj>y.maj?1:-1;
+if(x.min!==y.min)return x.min>y.min?1:-1;
+if(x.patch!==y.patch)return x.patch>y.patch?1:-1;
+if((x.rc===null)!==(y.rc===null))return x.rc===null?1:-1;
+if(x.rc!==null&&x.rc!==y.rc)return x.rc>y.rc?1:-1;
+return 0;}
+let updReady=false,updLatest='',updCur='';
+async function checkUpd(){updReady=false;updLatest='';updCur='';
 document.getElementById('instBtn').style.display='none';
 document.getElementById('upline').textContent=t('mChecking');
 try{let r=await(await fetch('/api/otacheck')).json();
 if(r.err){document.getElementById('upline').textContent=t('mCheckFail')+': '+r.err;return;}
-if(r.latest&&r.latest!=r.cur){updReady=true;
+updCur=r.cur||'';
+let cmp=r.latest?compareFwVer(r.latest,r.cur):0;
+if(r.latest&&cmp>0){updReady=true;updLatest=r.latest;
 document.getElementById('upline').innerHTML='<b class="ok">'+t('mUpdAvail')+r.latest+'</b>'+t('mInstalled')+r.cur+')';
 document.getElementById('instBtn').style.display='';
 toast(t('mUpdAvail')+r.latest);}
-else if(r.latest){document.getElementById('upline').textContent=t('mUpToDate')+r.cur+')';}
+else if(r.latest&&cmp<0){document.getElementById('upline').innerHTML='';
+document.getElementById('upline').textContent=t('mNewerThanStable').replace('{cur}',updCur).replace('{latest}',r.latest);}
+else if(r.latest){document.getElementById('upline').innerHTML='';
+document.getElementById('upline').textContent=t('mUpToDate')+r.cur+')';}
 else document.getElementById('upline').textContent=t('mCheckFail');}
 catch(e){document.getElementById('upline').textContent=t('mCheckFail');}}
-async function installUpd(){if(!updReady)return;
+async function installUpd(){if(!updReady||!updLatest||!updCur||compareFwVer(updLatest,updCur)<=0)return;
 let b=document.getElementById('instBtn');b.disabled=true;
 document.getElementById('upline').textContent=t('mFlashing');
 try{let resp=await fetch('/api/otainstall',{method:'POST',body:new FormData()});

@@ -177,14 +177,49 @@ int main(int argc, char** argv) {
         gogo::jsonGetString(pretty, "version", exact, sizeof(exact)) && std::strcmp(exact, "v16.20") == 0);
   check("jsonGetUint overflow rejected", !(sz = 123, gogo::jsonGetUint("{\"size\":99999999999999999999999}", "size", &sz)));
 
+  std::printf("Firmware OTA semver comparison (strict newer-only rule)\n");
+  check("latest v16.20 is NOT newer than cur v16.21-rc2 (downgrade blocked)",
+        gogo::compareFwVersion("v16.20", "v16.21-rc2") < 0 &&
+        !gogo::isRemoteFwNewer("v16.20", "v16.21-rc2"));
+  check("latest v16.22 IS newer than cur v16.20 (stable upgrade allowed)",
+        gogo::compareFwVersion("v16.22", "v16.20") > 0 &&
+        gogo::isRemoteFwNewer("v16.22", "v16.20"));
+  check("latest v16.20 equals cur v16.20 (not newer -> no OTA install)",
+        gogo::compareFwVersion("v16.20", "v16.20") == 0 &&
+        !gogo::isRemoteFwNewer("v16.20", "v16.20"));
+  check("latest v16.21-rc2 IS newer than cur v16.21-rc1 (rc bump allowed)",
+        gogo::compareFwVersion("v16.21-rc2", "v16.21-rc1") > 0 &&
+        gogo::isRemoteFwNewer("v16.21-rc2", "v16.21-rc1"));
+  check("release v16.21 IS newer than prerelease v16.21-rc2 (semver release > rc)",
+        gogo::compareFwVersion("v16.21", "v16.21-rc2") > 0 &&
+        gogo::isRemoteFwNewer("v16.21", "v16.21-rc2"));
+  check("v16.21.0 release equals patch default and beats v16.21.0-rc2",
+        gogo::compareFwVersion("v16.21", "v16.21.0") == 0 &&
+        gogo::compareFwVersion("v16.21.0", "v16.21.0-rc2") > 0);
+  check("prerelease v16.21-rc2 is NOT newer than release v16.21",
+        gogo::compareFwVersion("v16.21-rc2", "v16.21") < 0 &&
+        !gogo::isRemoteFwNewer("v16.21-rc2", "v16.21"));
+  check("numeric compare not lexicographic (v16.10 > v16.9)",
+        gogo::compareFwVersion("v16.10", "v16.9") > 0 &&
+        gogo::isRemoteFwNewer("v16.10", "v16.9"));
+  check("bare version without v prefix parses numerically",
+        gogo::isRemoteFwNewer("16.20.1", "16.20"));
+  const char* badLatest[] = {"", "v16.20beta", "v16.21-rc", "v16.20.1.2", "01.20", "v16.20 ", "9999999.1.0"};
+  bool allBadBlocked = true;
+  for (const char* bl : badLatest) {
+    if (gogo::isRemoteFwNewer(bl, "v16.20")) allBadBlocked = false;
+  }
+  check("malformed/empty/null remote versions NEVER count as newer (fail closed)",
+        allBadBlocked && !gogo::isRemoteFwNewer(nullptr, "v16.20") && !gogo::isRemoteFwNewer("v16.22", nullptr));
+
   std::printf("Real shipped files consistency\n");
   const std::string cfg = readFile(root + "/config.h");
   const std::string verJsonRaw = readFile(root + "/firmware/version.json");
   check("config.h exists and defines GOGO_VERSION", cfg.find("#define GOGO_VERSION \"") != std::string::npos);
   size_t vp = cfg.find("#define GOGO_VERSION \"");
   std::string codeVer = vp == std::string::npos ? "" : cfg.substr(vp + 22, cfg.find('"', vp + 22) - (vp + 22));
-  check("config.h GOGO_VERSION is v16.21-rc1 and DEBUG_SERIAL is 0",
-        codeVer == "v16.21-rc1" && cfg.find("#define DEBUG_SERIAL 0") != std::string::npos);
+  check("config.h GOGO_VERSION is v16.21-rc2 and DEBUG_SERIAL is 0",
+        codeVer == "v16.21-rc2" && cfg.find("#define DEBUG_SERIAL 0") != std::string::npos);
   char manifestVer[64] = {0};
   check("firmware/version.json is non-empty and version parses",
         !verJsonRaw.empty() && gogo::jsonGetString(verJsonRaw.c_str(), "version", manifestVer, sizeof(manifestVer)));

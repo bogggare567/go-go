@@ -460,7 +460,8 @@ static void handleOtaCheck() {
     return;
   }
   String j = String("{\"cur\":\"") + GOGO_VERSION + "\",\"latest\":\"" + jsonEscape(s_manifestLatestVer) +
-             "\",\"size\":" + String(otaPendingSize) + "}";
+             "\",\"size\":" + String(otaPendingSize) +
+             ",\"newer\":" + (gogo::isRemoteFwNewer(s_manifestLatestVer, GOGO_VERSION) ? "true" : "false") + "}";
   server.send(200, "application/json", j);
 }
 
@@ -489,6 +490,12 @@ static void handleOtaInstall() {
   // Never trust a client-supplied URL: always install from our verified manifest.
   if (!fetchOtaManifest()) {
     server.send(400, "application/json", "{\"err\":\"manifest check failed\"}");
+    return;
+  }
+  // Server-side guard: never auto-install a downgrade or same version over a newer/test build.
+  if (!gogo::isRemoteFwNewer(s_manifestLatestVer, GOGO_VERSION)) {
+    server.send(409, "application/json",
+                "{\"ok\":false,\"error\":\"remote_version_not_newer\",\"err\":\"remote_version_not_newer\"}");
     return;
   }
   const esp_partition_t* nextPart = esp_ota_get_next_update_partition(NULL);

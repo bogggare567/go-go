@@ -50,6 +50,7 @@ jobs:
           fi
 
           run_test test-web-panel node docs/tests/test_web_panel.mjs
+          run_test ota-version-guard node docs/tests/test_ota_version_guard.mjs
           run_test sim-single python3 docs/tests/sim/run_sim.py --src . --work /tmp/sim-ci
           if [ -f /tmp/sim-ci/sim-single.json ]; then
             cp /tmp/sim-ci/sim-single.json ci-out/sim-single.json
