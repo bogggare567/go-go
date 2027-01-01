@@ -80,9 +80,9 @@ Firmware OTA semver comparison (strict newer-only rule)
   ok    malformed/empty/null remote versions NEVER count as newer (fail closed)
 Real shipped files consistency
   ok    config.h exists and defines GOGO_VERSION
-  ok    config.h GOGO_VERSION is v16.21-rc2 and DEBUG_SERIAL is 0
+  ok    config.h GOGO_VERSION is v16.21-rc3 and DEBUG_SERIAL is 0
   ok    firmware/version.json is non-empty and version parses
-       code GOGO_VERSION = 'v16.21-rc2', manifest version = 'v16.20'
+       code GOGO_VERSION = 'v16.21-rc3', manifest version = 'v16.20'
   ok    version.json keeps stable v16.20 and differs from candidate GOGO_VERSION
   ok    version.json notes is non-empty honest string
   ok    version.json url is https://soundkorb.ru/firmware/go-go/go-go.bin and allowlisted

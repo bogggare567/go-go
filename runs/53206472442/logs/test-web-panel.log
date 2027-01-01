@@ -1,0 +1,45 @@
+  ok    bad IP blocked client-side without POST
+  ok    bad IP shows visible cfgerr alert
+  ok    bad port 70000 blocked client-side
+  ok    OSC address without slash blocked client-side
+  ok    empty oscIp blocked client-side (never wipes saved IP)
+  ok    port with trailing letters 12abc blocked client-side
+  ok    server 400 keeps cfgerr visible
+  ok    server 400 does NOT toast "Сохранено"
+  ok    server 400 highlights port input outline
+  ok    server 200 clears cfgerr and shows Saved
+  ok    broken manifest shows check failure, not "up to date"
+  ok    install button stays hidden when manifest check failed
+  ok    genuine newer version shows update banner and button
+  ok    successful install shows reboot message
+  ok    failed manual upload shows error reason and button re-enabled
+  ok    server 400 chan shows channel error and chan outline, never Saved
+  ok    factory reset cancelled in confirm does NOT call /api/factory-reset
+  ok    factory reset confirmed posts once and shows reboot message
+  ok    distance parser accepts dot and comma decimals
+  ok    distance parser rejects NaN, empty, zero and negatives
+  ok    JSON export round-trips firmwareVersion, note and 3 points
+  ok    CSV export has UTF-8 BOM, header and 3 data rows
+  ok    CSV quotes embedded semicolons and keeps 100%-loss metrics empty
+  ok    SVG chart renders 3 point circles and empty-state label
+  ok    record point starts disabled on fresh panel entry
+  ok    distance alone without a new run keeps record button disabled
+  ok    direct save call without fresh result writes nothing
+  ok    starting series marks panel busy and keeps save disabled
+  ok    mid-series status shows running and still blocks recording
+  ok    fresh completed series enables record point for unchanged distance
+  ok    recording saves exact series result and re-locks against duplicate save
+  ok    changing distance after measurement blocks saving old metrics for new meters
+  ok    cancelled confirm does NOT clear recorded points
+  ok    confirmed clear empties recorded points
+  ok    online running series: Stop enabled and status shows running probe
+  ok    active series never shows phantom RTT 0 or 0-0 min-max before median computed
+  ok    1st failed range poll immediately shows honest connection-lost status (no stale running progress)
+  ok    during network outage Stop/Start/Save buttons are all disabled (no false active Stop button)
+  ok    rtStop() while offline does not send POST stop request
+  ok    after link returns, normal poll() auto-resumes range polling without page reload
+  ok    recovered board reason=button shows button-stop reason and enables Start new series, still blocks partial save
+  ok    starting a brand-new series clears previous stop reason line and re-enables Stop
+  ok    user-stopped incomplete series shows stopped hint (not false "distance changed" hint) and disabled record
+
+OK - all web panel JS checks passed.

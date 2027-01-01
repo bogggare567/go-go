@@ -35,7 +35,7 @@ BLE key preset <-> browser capture map
 
 version, manifest and web validation guards
   ok   config.h defines GOGO_VERSION
-  ok   config.h GOGO_VERSION is v16.21-rc2 (candidate)
+  ok   config.h GOGO_VERSION is v16.21-rc3 (candidate)
   ok   DEBUG_SERIAL is 0 in release config
   ok   firmware/version.json is valid JSON (with spaces/newlines)
   ok   version.json keeps stable v16.20 while candidate version differs

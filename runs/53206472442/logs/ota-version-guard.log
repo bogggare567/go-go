@@ -1,0 +1,34 @@
+OTA online check semver guard (verbatim web_html.h <script> in Node vm)
+  ok    pre-check installUpd() sends 0 POST /api/otainstall (ru)
+  ok    scheduled 1500ms checkUpd timer exists and runs once (ru)
+  ok    rc2 newer than server v16.20: updReady=false and instBtn hidden (ru)
+  ok    rc2 newer than server v16.20: honest calm text shown, NO update-offer wording (ru)
+  ok    direct installUpd() after rc2>v16.20 still sends 0 POST /api/otainstall (ru)
+  ok    pre-check installUpd() sends 0 POST /api/otainstall (en)
+  ok    scheduled 1500ms checkUpd timer exists and runs once (en)
+  ok    rc2 newer than server v16.20: updReady=false and instBtn hidden (en)
+  ok    rc2 newer than server v16.20: honest calm text shown, NO update-offer wording (en)
+  ok    direct installUpd() after rc2>v16.20 still sends 0 POST /api/otainstall (en)
+  ok    stable v16.20 -> v16.22: genuine update offered with visible button and updReady=true
+  ok    stable v16.20 -> v16.22: clicking install posts 1 POST /api/otainstall and shows reboot message
+  ok    equal v16.20 vs v16.20: up-to-date message, button hidden, updReady=false
+  ok    equal versions: installUpd() never posts
+  ok    v16.21-rc1 -> v16.21-rc2: allowed (button=true, posts=1)
+  ok    v16.21-rc2 -> v16.21: allowed (button=true, posts=1)
+  ok    v16.21-rc2 -> v16.21-rc1: not offered (button=false, posts=0)
+  ok    v16.21 -> v16.21-rc2: not offered (button=false, posts=0)
+  ok    v16.20 -> v16.21-rc2: allowed (button=true, posts=1)
+  ok    manifest fetch error keeps button hidden and installUpd() sends 0 posts
+  ok    malformed latest version keeps button hidden and installUpd() sends 0 posts
+  ok    JS compareFwVer matrix matches C++ semver expectations (13 cases)
+  ok    parseFwVer("v16.21-rc2") parses numeric fields (maj=16,min=21,patch=0,rc=2)
+  ok    T.mNewerThanStable and T.wRangeSafe have non-empty RU and EN strings
+  ok    wRangeSafe RU explains emergency button exits Web Setup and disables WiFi, points to Stop test button
+  ok    wRangeSafe EN explains emergency button exits Web Setup and turns off WiFi
+  ok    static HTML wRangeSafe note equals T.wRangeSafe RU verbatim (no divergence on first paint)
+  ok    config.h defines GOGO_VERSION "v16.21-rc3"
+  ok    web_html.h has NO hardcoded rc1 version strings
+  ok    handleOtaInstall guards with isRemoteFwNewer BEFORE first Update.begin and returns HTTP 409 + remote_version_not_newer
+  ok    handleOtaCheck reports cur from GOGO_VERSION and includes computed newer flag
+
+OK - 31 of 31 check(s) passed (0 failed).

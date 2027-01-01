@@ -1,0 +1,1 @@
+OK - checked 4/4 SVGs in /home/runner/work/go-go/go-go/img: 20 exclusive OLED/screen groups, 77811 dense ms samples + 20020 0.1% samples; no overlaps, no black OLED frames (incl. keyframe boundaries and 100%->0% loop seam); IDs/url(#)/fonts/@keyframes checks passed.

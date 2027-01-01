@@ -26,7 +26,7 @@ OTA online check semver guard (verbatim web_html.h <script> in Node vm)
   ok    wRangeSafe RU explains emergency button exits Web Setup and disables WiFi, points to Stop test button
   ok    wRangeSafe EN explains emergency button exits Web Setup and turns off WiFi
   ok    static HTML wRangeSafe note equals T.wRangeSafe RU verbatim (no divergence on first paint)
-  ok    config.h defines GOGO_VERSION "v16.21-rc2"
+  ok    config.h defines GOGO_VERSION "v16.21-rc3"
   ok    web_html.h has NO hardcoded rc1 version strings
   ok    handleOtaInstall guards with isRemoteFwNewer BEFORE first Update.begin and returns HTTP 409 + remote_version_not_newer
   ok    handleOtaCheck reports cur from GOGO_VERSION and includes computed newer flag

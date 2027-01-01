@@ -32,5 +32,14 @@
   ok    changing distance after measurement blocks saving old metrics for new meters
   ok    cancelled confirm does NOT clear recorded points
   ok    confirmed clear empties recorded points
+  ok    online running series: Stop enabled and status shows running probe
+  ok    active series never shows phantom RTT 0 or 0-0 min-max before median computed
+  ok    1st failed range poll immediately shows honest connection-lost status (no stale running progress)
+  ok    during network outage Stop/Start/Save buttons are all disabled (no false active Stop button)
+  ok    rtStop() while offline does not send POST stop request
+  ok    after link returns, normal poll() auto-resumes range polling without page reload
+  ok    recovered board reason=button shows button-stop reason and enables Start new series, still blocks partial save
+  ok    starting a brand-new series clears previous stop reason line and re-enables Stop
+  ok    user-stopped incomplete series shows stopped hint (not false "distance changed" hint) and disabled record
 
 OK - all web panel JS checks passed.
